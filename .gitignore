@@ -3,6 +3,10 @@ build/
 out/
 release/
 
+# Local-only planning & agent docs (kept on disk, excluded from GitHub)
+docs/
+GEMINI.md
+
 # Visual Studio / CMake user files
 .vs/
 CMakeUserPresets.json

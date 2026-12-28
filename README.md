@@ -59,7 +59,7 @@ Double-click any knob to reset to its default value. Hold `Shift` while dragging
 
 To rebuild the Windows setup installer after building Release:
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" "installer\PreVerbSetup.iss"
+& "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe" "installer\PreVerbSetup.iss"
 ```
 
 ## Building from Source

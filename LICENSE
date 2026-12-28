@@ -1,0 +1,12 @@
+PreVerb - Copyright (c) 2026 PreVerb Contributors
+
+This project is distributed under the terms of the GNU General Public License
+version 3 or later (SPDX-License-Identifier: GPL-3.0-or-later).
+
+Full license text: https://www.gnu.org/licenses/gpl-3.0.txt
+
+Third-Party Components:
+- JUCE 8.0.6 (https://github.com/juce-framework/JUCE)
+  Licensed under the GNU General Public License v3 or JUCE Commercial License.
+- Inter Typeface (Assets/Inter-Medium.ttf, Assets/Inter-SemiBold.ttf)
+  Licensed under the SIL Open Font License 1.1 (https://openfontlicense.org).

@@ -167,5 +167,15 @@ private:
     juce::Rectangle<int> waveformBounds;
     juce::Rectangle<int> controlStripBounds;
 
+    // Cached visual state for dirty-flag repaint (0% CPU when idle).
+    PluginState lastState = PluginState::Idle;
+    int lastRenderGen = -1;
+    int lastRawGen = -1;
+    int lastBpmRounded = -1;
+    bool lastFallbackBpm = true;
+    int lastLengthIdx = -1;
+    bool lastHotWarning = false;
+    PreviewMode lastPreviewMode = PreviewMode::None;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PreVerbAudioProcessorEditor)
 };

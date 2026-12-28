@@ -829,10 +829,44 @@ void PreVerbAudioProcessorEditor::resized()
 
 void PreVerbAudioProcessorEditor::timerCallback()
 {
-    updateControlStates();
-    repaint (topBarBounds);
-    repaint (toolbarBounds);
-    waveformView.repaint();
+    const auto st = processor.getPluginState();
+    const int renderGen = processor.getActiveRenderGeneration();
+    const int rawGen = processor.getActiveRawGeneration();
+    const int bpmRounded = static_cast<int> (std::llround (processor.getHostBpm()));
+    const bool isFallback = processor.isUsingFallbackBpm();
+    const int lengthIdx = processor.getActiveLengthIndex();
+    const bool hotWarn = processor.hasHotInputWarning();
+    const auto pMode = processor.getActivePreviewMode();
+
+    const bool stateChanged = (st != lastState);
+    const bool topBarDirty = stateChanged || (bpmRounded != lastBpmRounded) || (isFallback != lastFallbackBpm);
+    const bool toolbarDirty = stateChanged || (lengthIdx != lastLengthIdx) || (hotWarn != lastHotWarning) || (rawGen != lastRawGen);
+    const bool waveDirty = (st == PluginState::Armed)
+                           || (pMode != PreviewMode::None)
+                           || (pMode != lastPreviewMode)
+                           || stateChanged
+                           || (renderGen != lastRenderGen)
+                           || (rawGen != lastRawGen)
+                           || (lengthIdx != lastLengthIdx);
+
+    if (topBarDirty || toolbarDirty || waveDirty || (pMode != lastPreviewMode))
+        updateControlStates();
+
+    if (topBarDirty)
+        repaint (topBarBounds);
+    if (toolbarDirty)
+        repaint (toolbarBounds);
+    if (waveDirty)
+        waveformView.repaint();
+
+    lastState = st;
+    lastRenderGen = renderGen;
+    lastRawGen = rawGen;
+    lastBpmRounded = bpmRounded;
+    lastFallbackBpm = isFallback;
+    lastLengthIdx = lengthIdx;
+    lastHotWarning = hotWarn;
+    lastPreviewMode = pMode;
 }
 
 void PreVerbAudioProcessorEditor::updateControlStates()

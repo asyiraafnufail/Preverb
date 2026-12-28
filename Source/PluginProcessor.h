@@ -78,6 +78,8 @@ public:
     void setTrimRange (float startNorm, float endNorm, bool triggerRender);
 
     PluginState getPluginState() const noexcept { return renderer.getState(); }
+    int getActiveRenderGeneration() const noexcept { return renderer.getActiveRenderGeneration(); }
+    int getActiveRawGeneration() const noexcept { return renderer.getActiveRawGeneration(); }
     bool hasCachedDrySlice() const noexcept { return renderer.hasCachedDrySlice(); }
     juce::String getErrorMessage() const { return renderer.getErrorMessage(); }
     std::array<float, SwellRenderer::kNumWaveformPeaks> getWaveformPeaks() const { return renderer.getWaveformPeaks(); }

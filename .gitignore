@@ -1,6 +1,7 @@
 # Build & fetched dependencies (includes build/_deps/juce-src)
 build/
 out/
+release/
 
 # Visual Studio / CMake user files
 .vs/

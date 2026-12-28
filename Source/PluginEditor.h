@@ -10,7 +10,8 @@ enum class WaveformViewMode
     Raw
 };
 
-class PreVerbKnobControl : public juce::Component
+class PreVerbKnobControl : public juce::Component,
+                           public juce::SettableTooltipClient
 {
 public:
     PreVerbKnobControl (PreVerbLookAndFeel& lnf,
@@ -18,7 +19,8 @@ public:
                         juce::AudioProcessorValueTreeState& apvts,
                         const juce::String& paramID,
                         std::function<juce::String (double)> valueFormatter,
-                        int focusOrderIndex);
+                        int focusOrderIndex,
+                        const juce::String& tooltipText);
     ~PreVerbKnobControl() override;
 
     void paint (juce::Graphics& g) override;
@@ -56,7 +58,8 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DragWavButton)
 };
 
-class WaveformView : public juce::Component
+class WaveformView : public juce::Component,
+                     public juce::SettableTooltipClient
 {
 public:
     static constexpr float kMinZoom = 1.0f;
@@ -129,6 +132,7 @@ private:
 
     PreVerbAudioProcessor& processor;
     PreVerbLookAndFeel lookAndFeel;
+    juce::TooltipWindow tooltipWindow { this, 350 };
 
     // Waveform toolbar controls
     juce::TextButton viewSwellButton { "SWELL" };

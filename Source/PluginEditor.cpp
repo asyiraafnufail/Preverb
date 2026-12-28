@@ -30,17 +30,20 @@ PreVerbKnobControl::PreVerbKnobControl (PreVerbLookAndFeel& lnf,
                                         juce::AudioProcessorValueTreeState& apvts,
                                         const juce::String& paramID,
                                         std::function<juce::String (double)> valueFormatter,
-                                        int focusOrderIndex)
+                                        int focusOrderIndex,
+                                        const juce::String& tooltipText)
     : lookAndFeelRef (lnf),
       label (labelText),
       formatter (std::move (valueFormatter))
 {
+    setTooltip (tooltipText);
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     slider.setWantsKeyboardFocus (true);
     slider.setExplicitFocusOrder (focusOrderIndex);
     slider.setTitle (labelText);
+    slider.setTooltip (tooltipText);
     slider.onValueChange = [this] { repaint(); };
     slider.setLookAndFeel (&lookAndFeelRef);
 
@@ -575,7 +578,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     viewSwellButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     viewSwellButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     viewSwellButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    viewSwellButton.setTooltip ("Show rendered reverse reverb swell waveform");
+    viewSwellButton.setTooltip ("EN: Show rendered reverse reverb swell waveform.\nID: Tampilkan bentuk gelombang efek reverse reverb swell.");
     viewSwellButton.onClick = [this]
     {
         waveformView.setViewMode (WaveformViewMode::Swell);
@@ -588,7 +591,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     viewRawButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::stateReady);
     viewRawButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     viewRawButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
-    viewRawButton.setTooltip ("Show captured raw dry recording with draggable S/E trim handles");
+    viewRawButton.setTooltip ("EN: Show raw dry capture with draggable S/E trim handles.\nID: Tampilkan rekaman mentah dengan handle trim S/E yang bisa digeser.");
     viewRawButton.onClick = [this]
     {
         waveformView.setViewMode (WaveformViewMode::Raw);
@@ -598,7 +601,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     addAndMakeVisible (viewRawButton);
 
     zoomOutButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    zoomOutButton.setTooltip ("Zoom out waveform");
+    zoomOutButton.setTooltip ("EN: Zoom out waveform view.\nID: Perkecil tampilan waveform.");
     zoomOutButton.onClick = [this]
     {
         waveformView.zoomBy (0.75f, 0.5f);
@@ -608,7 +611,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     addAndMakeVisible (zoomOutButton);
 
     zoomInButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    zoomInButton.setTooltip ("Zoom in waveform (or scroll mouse wheel)");
+    zoomInButton.setTooltip ("EN: Zoom in waveform view (or use mouse wheel).\nID: Perbesar tampilan waveform (atau gunakan scroll mouse).");
     zoomInButton.onClick = [this]
     {
         waveformView.zoomBy (1.35f, 0.5f);
@@ -617,7 +620,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
     addAndMakeVisible (zoomInButton);
 
-    zoomResetButton.setTooltip ("Reset waveform zoom to 1.0x");
+    zoomResetButton.setTooltip ("EN: Reset waveform zoom and pan to 1.0x.\nID: Kembalikan zoom dan posisi waveform ke 1.0x.");
     zoomResetButton.onClick = [this]
     {
         waveformView.resetZoom();
@@ -626,6 +629,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
     addAndMakeVisible (zoomResetButton);
 
+    waveformView.setTooltip ("EN: Scroll to zoom (1.0x-16.0x). Drag to pan when zoomed. In RAW view, drag S/E handles to trim (double-click to reset).\nID: Scroll untuk zoom (1.0x-16.0x). Geser untuk pan saat zoom. Di mode RAW, geser handle S/E untuk potong (klik ganda untuk reset).");
     addAndMakeVisible (waveformView);
 
     // Control strip action buttons (all 44px tall, explicit tab order 1..5)
@@ -637,7 +641,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     armButton.setWantsKeyboardFocus (true);
     armButton.setExplicitFocusOrder (1);
     armButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    armButton.setTooltip ("Arm PreVerb to auto-capture when input exceeds THRESH");
+    armButton.setTooltip ("EN: Arm auto-capture; starts recording when input crosses THRESH.\nID: Siagakan rekam otomatis; mulai merekam saat sinyal melewati batas THRESH.");
     armButton.onClick = [this]
     {
         processor.toggleArm();
@@ -652,7 +656,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     nowButton.setWantsKeyboardFocus (true);
     nowButton.setExplicitFocusOrder (2);
     nowButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    nowButton.setTooltip ("Capture immediately without waiting for threshold crossing");
+    nowButton.setTooltip ("EN: Capture immediately without waiting for threshold crossing.\nID: Rekam langsung sekarang tanpa menunggu sinyal melewati threshold.");
     nowButton.onClick = [this]
     {
         processor.triggerManualCaptureNow();
@@ -668,7 +672,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     playButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     playButton.setWantsKeyboardFocus (true);
     playButton.setExplicitFocusOrder (3);
-    playButton.setTooltip ("Audition the rendered reverse reverb swell");
+    playButton.setTooltip ("EN: Audition the rendered reverse reverb swell.\nID: Dengarkan hasil efek reverse reverb swell.");
     playButton.onClick = [this]
     {
         processor.triggerPreviewSwell();
@@ -683,7 +687,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     rawPlayButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     rawPlayButton.setWantsKeyboardFocus (true);
     rawPlayButton.setExplicitFocusOrder (4);
-    rawPlayButton.setTooltip ("Audition the trimmed raw dry recording without effects");
+    rawPlayButton.setTooltip ("EN: Audition the trimmed dry recording without effects.\nID: Dengarkan potongan rekaman asli tanpa efek.");
     rawPlayButton.onClick = [this]
     {
         processor.triggerPreviewRaw();
@@ -694,7 +698,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     dragWavButton.setClickingTogglesState (false);
     dragWavButton.setWantsKeyboardFocus (true);
     dragWavButton.setExplicitFocusOrder (5);
-    dragWavButton.setTooltip ("Drag rendered 32-bit float WAV onto the FL Studio Playlist");
+    dragWavButton.setTooltip ("EN: Drag the rendered 32-bit float WAV directly onto the FL Studio Playlist.\nID: Seret file WAV 32-bit float hasil render langsung ke Playlist FL Studio.");
     addAndMakeVisible (dragWavButton);
 
     // 8 rotary knobs (focus order 6..13)
@@ -702,23 +706,28 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
 
     sliceKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SLICE", apvts, PreVerbAudioProcessor::kParamSliceMs,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 6);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 6,
+        "EN: Capture duration after trigger (150-800 ms).\nID: Durasi rekaman setelah pemicu (150-800 ms).");
 
     threshKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "THRESH", apvts, PreVerbAudioProcessor::kParamThreshDb,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 7);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 7,
+        "EN: Input level threshold to trigger auto-capture (-60 to -6 dB).\nID: Batas level input untuk memicu rekam otomatis (-60 sampai -6 dB).");
 
     lengthKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LENGTH", apvts, PreVerbAudioProcessor::kParamLength,
-        [] (double v) { return formatLengthChoice (v); }, 8);
+        [] (double v) { return formatLengthChoice (v); }, 8,
+        "EN: Output swell duration synced to host BPM.\nID: Panjang hasil efek swell sesuai BPM FL Studio.");
 
     sizeKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SIZE", apvts, PreVerbAudioProcessor::kParamSize,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 9);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 9,
+        "EN: Reverb room size and tail sustain (0-100%).\nID: Ukuran ruang reverb dan panjang ekor gema (0-100%).");
 
     hpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "HPF", apvts, PreVerbAudioProcessor::kParamHpfHz,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 10);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 10,
+        "EN: High-pass filter to cut low-end mud (20-1000 Hz).\nID: Filter low-cut untuk membersihkan suara bass yang keruh (20-1000 Hz).");
 
     lpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LPF", apvts, PreVerbAudioProcessor::kParamLpfHz,
@@ -727,15 +736,18 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
             if (v >= 1000.0)
                 return juce::String (v / 1000.0, 1) + " kHz";
             return juce::String (static_cast<int> (std::llround (v))) + " Hz";
-        }, 11);
+        }, 11,
+        "EN: Low-pass filter to tame harsh highs (1-20 kHz).\nID: Filter high-cut untuk meredam frekuensi tinggi yang tajam (1-20 kHz).");
 
     curveKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "CURVE", apvts, PreVerbAudioProcessor::kParamCurve,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 12);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 12,
+        "EN: Swell start shape: 0% rises early (full bar), 100% rushes late.\nID: Bentuk mulai efek: 0% naik lebih awal (penuh 1 bar), 100% naik di akhir.");
 
     outKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "OUT", apvts, PreVerbAudioProcessor::kParamOutputDb,
-        [] (double v) { return juce::String (v, 1) + " dB"; }, 13);
+        [] (double v) { return juce::String (v, 1) + " dB"; }, 13,
+        "EN: Output volume trim to prevent over 0 dB (-24.0 to 0.0 dB).\nID: Pengatur volume output agar tidak over 0 dB (-24.0 sampai 0.0 dB).");
 
     addAndMakeVisible (*sliceKnob);
     addAndMakeVisible (*threshKnob);

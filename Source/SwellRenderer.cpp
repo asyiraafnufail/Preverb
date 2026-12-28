@@ -1,0 +1,467 @@
+#include "SwellRenderer.h"
+#include <cmath>
+#include <algorithm>
+
+SwellRenderer::SwellRenderer()
+    : juce::Thread ("PreVerb SwellRenderer")
+{
+    startThread (juce::Thread::Priority::normal);
+}
+
+SwellRenderer::~SwellRenderer()
+{
+    signalThreadShouldExit();
+    notify();
+    stopThread (3000);
+}
+
+double SwellRenderer::beatsForLengthIndex (int index) noexcept
+{
+    static constexpr double kBeats[] = { 0.5, 1.0, 2.0, 4.0, 8.0 };
+    const int clamped = juce::jlimit (0, 4, index);
+    return kBeats[clamped];
+}
+
+int SwellRenderer::computeTargetSamples (int lengthIndex, double bpm, double sampleRate) noexcept
+{
+    const double safeBpm = (bpm > 1.0 && std::isfinite (bpm)) ? bpm : 120.0;
+    const double safeSr = (sampleRate > 1000.0 && std::isfinite (sampleRate)) ? sampleRate : 44100.0;
+    const double beats = beatsForLengthIndex (lengthIndex);
+    const double seconds = (60.0 / safeBpm) * beats;
+    return juce::jmax (64, static_cast<int> (std::llround (seconds * safeSr)));
+}
+
+std::array<float, SwellRenderer::kNumWaveformPeaks> SwellRenderer::computePeaks (const juce::AudioBuffer<float>& buffer) noexcept
+{
+    std::array<float, kNumWaveformPeaks> out {};
+    const int numSamples = buffer.getNumSamples();
+    const int numCh = buffer.getNumChannels();
+    if (numSamples <= 0 || numCh <= 0)
+        return out;
+
+    for (size_t bin = 0; bin < kNumWaveformPeaks; ++bin)
+    {
+        const int start = static_cast<int> ((static_cast<double> (bin) * numSamples) / static_cast<double> (kNumWaveformPeaks));
+        const int end = juce::jmax (start + 1,
+                                    static_cast<int> ((static_cast<double> (bin + 1) * numSamples) / static_cast<double> (kNumWaveformPeaks)));
+        const int clampedEnd = juce::jmin (end, numSamples);
+        float maxAbs = 0.0f;
+        for (int s = start; s < clampedEnd; ++s)
+        {
+            float v = std::abs (buffer.getSample (0, s));
+            if (numCh > 1)
+                v = juce::jmax (v, std::abs (buffer.getSample (1, s)));
+            if (v > maxAbs)
+                maxAbs = v;
+        }
+        out[bin] = juce::jlimit (0.0f, 1.0f, maxAbs);
+    }
+
+    return out;
+}
+
+juce::File SwellRenderer::getDefaultBouncesDir()
+{
+#if JUCE_WINDOWS
+    const auto localAppData = juce::SystemStats::getEnvironmentVariable ("LOCALAPPDATA", "");
+    if (localAppData.isNotEmpty())
+        return juce::File (localAppData).getChildFile ("PreVerb").getChildFile ("Bounces");
+#endif
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("PreVerb")
+        .getChildFile ("Bounces");
+}
+
+bool SwellRenderer::writeWavFile (const juce::AudioBuffer<float>& buffer,
+                                  double sampleRate,
+                                  const juce::File& targetFile,
+                                  juce::String& outError)
+{
+    auto parent = targetFile.getParentDirectory();
+    if (! parent.exists())
+    {
+        auto res = parent.createDirectory();
+        if (res.failed())
+        {
+            outError = "EXPORT FAILED: CHECK %LOCALAPPDATA%\\PreVerb\\Bounces\\.";
+            return false;
+        }
+    }
+
+    if (targetFile.existsAsFile())
+        targetFile.deleteFile();
+
+    std::unique_ptr<juce::FileOutputStream> stream (targetFile.createOutputStream());
+    if (stream == nullptr || stream->failedToOpen())
+    {
+        outError = "EXPORT FAILED: CHECK %LOCALAPPDATA%\\PreVerb\\Bounces\\.";
+        return false;
+    }
+
+    juce::WavAudioFormat wavFormat;
+    juce::StringPairArray metadata;
+    std::unique_ptr<juce::AudioFormatWriter> writer (
+        wavFormat.createWriterFor (stream.get(),
+                                   sampleRate,
+                                   static_cast<unsigned int> (buffer.getNumChannels()),
+                                   32,
+                                   metadata,
+                                   0));
+    if (writer == nullptr)
+    {
+        outError = "EXPORT FAILED: CHECK %LOCALAPPDATA%\\PreVerb\\Bounces\\.";
+        return false;
+    }
+
+    stream.release();
+
+    const bool wrote = writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    writer.reset();
+
+    if (! wrote || ! targetFile.existsAsFile())
+    {
+        outError = "EXPORT FAILED: CHECK %LOCALAPPDATA%\\PreVerb\\Bounces\\.";
+        return false;
+    }
+
+    return true;
+}
+
+RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlice,
+                                         const RenderParams& params,
+                                         const juce::File& bounceDirOverride)
+{
+    RenderResult result;
+
+    if (drySlice.getNumSamples() <= 0 || drySlice.getNumChannels() <= 0)
+    {
+        result.errorMessage = "CAPTURE FAILED: SIGNAL TOO QUIET. CHECK ROUTING AND RE-ARM.";
+        return result;
+    }
+
+    const int fullDrySamples = drySlice.getNumSamples();
+    const float tStart = juce::jlimit (0.0f, 1.0f, params.trimStart);
+    const float tEnd = juce::jlimit (0.0f, 1.0f, params.trimEnd);
+    const int startSample = juce::jlimit (0, fullDrySamples - 1,
+                                          static_cast<int> (std::llround (tStart * static_cast<float> (fullDrySamples))));
+    const int endSample = juce::jlimit (startSample + 1, fullDrySamples,
+                                        static_cast<int> (std::llround (tEnd * static_cast<float> (fullDrySamples))));
+    const int drySamples = endSample - startSample;
+
+    const double sampleRate = (params.sampleRate > 1000.0) ? params.sampleRate : 44100.0;
+    const int targetSamples = computeTargetSamples (params.lengthIndex, params.bpm, sampleRate);
+
+    // Ensure enough tail room for the reverb decay before reversal.
+    const int tailSamples = juce::jmax (targetSamples, static_cast<int> (std::llround (sampleRate * 4.0)));
+    const int workSamples = drySamples + tailSamples;
+
+    // 1. 100% Wet Reverb (juce::dsp::Reverb, configurable SIZE, fixed MVP damping 0.5).
+    juce::AudioBuffer<float> workBuffer (2, workSamples);
+    workBuffer.clear();
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const int srcCh = (ch < drySlice.getNumChannels()) ? ch : 0;
+        workBuffer.copyFrom (ch, 0, drySlice, srcCh, startSample, drySamples);
+    }
+
+    juce::dsp::Reverb::Parameters reverbParams;
+    reverbParams.roomSize = juce::jlimit (0.0f, 1.0f, params.sizePct / 100.0f);
+    reverbParams.damping = kReverbDamping;
+    reverbParams.wetLevel = 1.0f;
+    reverbParams.dryLevel = 0.0f;
+    reverbParams.width = 1.0f;
+    reverbParams.freezeMode = 0.0f;
+
+    juce::dsp::Reverb reverb;
+    reverb.setParameters (reverbParams);
+    reverb.prepare ({ sampleRate, static_cast<juce::uint32> (juce::jmin (workSamples, 512)), 2u });
+    reverb.reset();
+
+    constexpr int kChunk = 512;
+    for (int pos = 0; pos < workSamples; pos += kChunk)
+    {
+        const int n = juce::jmin (kChunk, workSamples - pos);
+        float* ptrs[2] = { workBuffer.getWritePointer (0, pos), workBuffer.getWritePointer (1, pos) };
+        juce::dsp::AudioBlock<float> block (ptrs, 2, static_cast<size_t> (n));
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        reverb.process (ctx);
+    }
+
+    // 2. Reverse stereo buffer sample-by-sample.
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        float* data = workBuffer.getWritePointer (ch);
+        std::reverse (data, data + workSamples);
+    }
+
+    // 3. Trim/Pad to host BPM-synced LENGTH (keep the END so peak lands right before vocal onset).
+    juce::AudioBuffer<float> outBuffer (2, targetSamples);
+    outBuffer.clear();
+
+    if (workSamples >= targetSamples)
+    {
+        const int srcStart = workSamples - targetSamples;
+        for (int ch = 0; ch < 2; ++ch)
+            outBuffer.copyFrom (ch, 0, workBuffer, ch, srcStart, targetSamples);
+    }
+    else
+    {
+        const int dstStart = targetSamples - workSamples;
+        for (int ch = 0; ch < 2; ++ch)
+            outBuffer.copyFrom (ch, dstStart, workBuffer, ch, 0, workSamples);
+    }
+
+    // 4. Swell fade-in envelope (CURVE: Linear to Exponential).
+    const float clampedCurve = juce::jlimit (0.0f, 1.0f, params.curve);
+    const float exponent = 1.0f + clampedCurve * 2.5f;
+    const float denom = static_cast<float> (juce::jmax (1, targetSamples - 1));
+    for (int i = 0; i < targetSamples; ++i)
+    {
+        const float t = static_cast<float> (i) / denom;
+        const float env = std::pow (t, exponent);
+        outBuffer.setSample (0, i, outBuffer.getSample (0, i) * env);
+        outBuffer.setSample (1, i, outBuffer.getSample (1, i) * env);
+    }
+
+    // 5. High-pass & Low-pass filters (juce::dsp::StateVariableTPTFilter).
+    const float hpf = juce::jlimit (20.0f, 1000.0f, params.hpfHz);
+    const float lpf = juce::jlimit (1000.0f, static_cast<float> (juce::jmin (20000.0, sampleRate * 0.49)), params.lpfHz);
+
+    juce::dsp::ProcessSpec filterSpec { sampleRate, static_cast<juce::uint32> (juce::jmin (targetSamples, kChunk)), 2u };
+    juce::dsp::StateVariableTPTFilter<float> hpfFilter;
+    juce::dsp::StateVariableTPTFilter<float> lpfFilter;
+
+    hpfFilter.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    hpfFilter.setCutoffFrequency (hpf);
+    hpfFilter.prepare (filterSpec);
+    hpfFilter.reset();
+
+    lpfFilter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    lpfFilter.setCutoffFrequency (lpf);
+    lpfFilter.prepare (filterSpec);
+    lpfFilter.reset();
+
+    for (int pos = 0; pos < targetSamples; pos += kChunk)
+    {
+        const int n = juce::jmin (kChunk, targetSamples - pos);
+        float* ptrs[2] = { outBuffer.getWritePointer (0, pos), outBuffer.getWritePointer (1, pos) };
+        juce::dsp::AudioBlock<float> block (ptrs, 2, static_cast<size_t> (n));
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        hpfFilter.process (ctx);
+        lpfFilter.process (ctx);
+    }
+
+    // 6. Peak normalize (-1.0 dBTP ceiling).
+    const float peak = outBuffer.getMagnitude (0, targetSamples);
+    if (! std::isfinite (peak) || peak < 1.0e-6f)
+    {
+        result.errorMessage = "CAPTURE FAILED: SIGNAL TOO QUIET. CHECK ROUTING AND RE-ARM.";
+        return result;
+    }
+
+    const float gain = kNormalizeCeiling / peak;
+    outBuffer.applyGain (gain);
+
+    // 7. Micro fade-in/out (5 ms) to prevent clicks.
+    const int fadeSamples = juce::jmin (targetSamples / 2,
+                                        juce::jmax (1, static_cast<int> (std::llround (sampleRate * (kMicroFadeMs / 1000.0)))));
+    for (int i = 0; i < fadeSamples; ++i)
+    {
+        const float fadeGain = static_cast<float> (i) / static_cast<float> (fadeSamples);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            outBuffer.setSample (ch, i, outBuffer.getSample (ch, i) * fadeGain);
+            const int endIdx = targetSamples - 1 - i;
+            outBuffer.setSample (ch, endIdx, outBuffer.getSample (ch, endIdx) * fadeGain);
+        }
+    }
+
+    // Downsample waveform peaks for UI rendering (2048 bins for sharp zoom).
+    result.peaks = computePeaks (outBuffer);
+
+    // Export stereo 32-bit float WAV.
+    const auto now = juce::Time::getCurrentTime();
+    const auto stamp = now.formatted ("%Y%m%d_%H%M%S_") + juce::String (now.getMilliseconds()).paddedLeft ('0', 3);
+    const auto bounceDir = bounceDirOverride.getFullPathName().isNotEmpty()
+                               ? bounceDirOverride
+                               : getDefaultBouncesDir();
+    const auto wavFile = bounceDir.getChildFile ("PreVerb_" + stamp + ".wav");
+
+    juce::String writeError;
+    if (! writeWavFile (outBuffer, sampleRate, wavFile, writeError))
+    {
+        result.errorMessage = writeError;
+        return result;
+    }
+
+    result.buffer = std::move (outBuffer);
+    result.exportedFile = wavFile;
+    result.success = true;
+    return result;
+}
+
+void SwellRenderer::setDrySliceAndRender (const juce::AudioBuffer<float>& newDrySlice,
+                                          const RenderParams& params)
+{
+    auto computedRawPeaks = computePeaks (newDrySlice);
+
+    // Publish raw dry slice to triple-buffer slot for lock-free RAW audition on the audio thread.
+    const int curRawActive = activeRawSlot.load (std::memory_order_relaxed);
+    writeRawSlotCursor = (writeRawSlotCursor + 1) % kNumSlots;
+    if (writeRawSlotCursor == curRawActive)
+        writeRawSlotCursor = (writeRawSlotCursor + 1) % kNumSlots;
+    rawSlots[static_cast<size_t> (writeRawSlotCursor)].makeCopyOf (newDrySlice);
+    activeRawSlot.store (writeRawSlotCursor, std::memory_order_release);
+    activeRawGen.fetch_add (1, std::memory_order_release);
+
+    {
+        const juce::ScopedLock sl (metaLock);
+        rawPeaks = computedRawPeaks;
+    }
+
+    {
+        const juce::ScopedLock sl (inputLock);
+        cachedDrySlice.makeCopyOf (newDrySlice);
+        pendingParams = params;
+    }
+
+    cachedDryNumSamples.store (newDrySlice.getNumSamples(), std::memory_order_release);
+    hasDrySlice.store (true, std::memory_order_release);
+    setState (PluginState::Processing);
+    requestedGen.fetch_add (1, std::memory_order_acq_rel);
+    notify();
+}
+
+void SwellRenderer::requestReRender (const RenderParams& params)
+{
+    if (! hasDrySlice.load (std::memory_order_acquire))
+        return;
+
+    {
+        const juce::ScopedLock sl (inputLock);
+        pendingParams = params;
+    }
+    setState (PluginState::Processing);
+    requestedGen.fetch_add (1, std::memory_order_acq_rel);
+    notify();
+}
+
+bool SwellRenderer::hasCachedDrySlice() const noexcept
+{
+    return hasDrySlice.load (std::memory_order_acquire);
+}
+
+void SwellRenderer::clearError()
+{
+    const juce::ScopedLock sl (metaLock);
+    lastErrorMessage.clear();
+}
+
+juce::String SwellRenderer::getErrorMessage() const
+{
+    const juce::ScopedLock sl (metaLock);
+    return lastErrorMessage;
+}
+
+void SwellRenderer::setErrorState (const juce::String& message)
+{
+    {
+        const juce::ScopedLock sl (metaLock);
+        lastErrorMessage = message;
+    }
+    setState (PluginState::Error);
+}
+
+std::array<float, SwellRenderer::kNumWaveformPeaks> SwellRenderer::getWaveformPeaks() const
+{
+    const juce::ScopedLock sl (metaLock);
+    return waveformPeaks;
+}
+
+std::array<float, SwellRenderer::kNumWaveformPeaks> SwellRenderer::getRawWaveformPeaks() const
+{
+    const juce::ScopedLock sl (metaLock);
+    return rawPeaks;
+}
+
+juce::File SwellRenderer::getLastExportedFile() const
+{
+    const juce::ScopedLock sl (metaLock);
+    return lastExportedFile;
+}
+
+const juce::AudioBuffer<float>* SwellRenderer::getActiveRenderBufferForAudio() const noexcept
+{
+    const int slot = activeSlot.load (std::memory_order_acquire);
+    if (slot < 0 || slot >= kNumSlots)
+        return nullptr;
+    return &renderSlots[static_cast<size_t> (slot)];
+}
+
+const juce::AudioBuffer<float>* SwellRenderer::getActiveRawBufferForAudio() const noexcept
+{
+    const int slot = activeRawSlot.load (std::memory_order_acquire);
+    if (slot < 0 || slot >= kNumSlots)
+        return nullptr;
+    return &rawSlots[static_cast<size_t> (slot)];
+}
+
+void SwellRenderer::run()
+{
+    int lastProcessedGen = 0;
+
+    while (! threadShouldExit())
+    {
+        const int targetGen = requestedGen.load (std::memory_order_acquire);
+        if (targetGen == lastProcessedGen)
+        {
+            wait (200);
+            continue;
+        }
+
+        lastProcessedGen = targetGen;
+
+        juce::AudioBuffer<float> dryCopy;
+        RenderParams paramsCopy;
+        {
+            const juce::ScopedLock sl (inputLock);
+            if (cachedDrySlice.getNumSamples() <= 0)
+                continue;
+            dryCopy.makeCopyOf (cachedDrySlice);
+            paramsCopy = pendingParams;
+        }
+
+        auto res = renderSwell (dryCopy, paramsCopy);
+        if (threadShouldExit())
+            break;
+
+        if (requestedGen.load (std::memory_order_acquire) != targetGen)
+            continue;
+
+        if (res.success)
+        {
+            const int currentActive = activeSlot.load (std::memory_order_relaxed);
+            writeSlotCursor = (writeSlotCursor + 1) % kNumSlots;
+            if (writeSlotCursor == currentActive)
+                writeSlotCursor = (writeSlotCursor + 1) % kNumSlots;
+
+            renderSlots[static_cast<size_t> (writeSlotCursor)] = std::move (res.buffer);
+            activeSlot.store (writeSlotCursor, std::memory_order_release);
+            activeRenderGen.fetch_add (1, std::memory_order_release);
+
+            {
+                const juce::ScopedLock sl (metaLock);
+                waveformPeaks = res.peaks;
+                lastExportedFile = res.exportedFile;
+                lastErrorMessage.clear();
+            }
+
+            setState (PluginState::Ready);
+        }
+        else
+        {
+            setErrorState (res.errorMessage);
+        }
+    }
+}

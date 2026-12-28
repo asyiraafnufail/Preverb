@@ -44,14 +44,23 @@ Double-click any knob to reset to its default value. Hold `Shift` while dragging
 
 ## Installation (Windows 64-bit)
 
+### Recommended: Setup Installer
 1. Close FL Studio.
-2. Run `install-vst3.ps1` with PowerShell (it requests Administrator privileges automatically to copy `PreVerb.vst3` into `C:\Program Files\Common Files\VST3\`).
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-vst3.ps1
-   ```
+2. Run **`PreVerb-Setup-v1.0.0-win64.exe`** (automatically requests Administrator privileges and installs `PreVerb.vst3` to `C:\Program Files\Common Files\VST3\`, plus optional Standalone app and Start Menu shortcuts).
 3. Open FL Studio, go to **Options > Manage plugins > Find installed plugins**, and load **PreVerb** on a vocal Mixer track.
 
-A standalone executable (`PreVerb.exe`) is also included for quick testing outside a DAW.
+### Manual / Script Install (from `.zip` or source)
+1. Close FL Studio.
+2. Run `scripts\install-vst3.ps1` with PowerShell:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "C:\path\to\Preverb\scripts\install-vst3.ps1"
+   ```
+3. Rescan plugins in FL Studio.
+
+To rebuild the Windows setup installer after building Release:
+```powershell
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" "installer\PreVerbSetup.iss"
+```
 
 ## Building from Source
 

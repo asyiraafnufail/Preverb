@@ -11,13 +11,13 @@
     <img src="https://img.shields.io/github/v/release/asyiraafnufail/Preverb?style=flat-square&color=FF5A1F&labelColor=1E1E22" alt="Latest Release" />
   </a>
   <a href="https://github.com/asyiraafnufail/Preverb/releases">
-    <img src="https://img.shields.io/github/downloads/asyiraafnufail/Preverb/total?style=flat-square&color=E8E8EC&labelColor=1E1E22" alt="Downloads" />
+    <img src="https://img.shields.io/github/downloads/asyiraafnufail/Preverb/total?style=flat-square&color=E8E8EC&labelColor=1E1E22&cacheSeconds=300" alt="Downloads" />
   </a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-6C6C78?style=flat-square&labelColor=1E1E22" alt="Platform Windows x64" />
   <img src="https://img.shields.io/badge/format-VST3%20%7C%20Standalone-6C6C78?style=flat-square&labelColor=1E1E22" alt="Format VST3 and Standalone" />
   <img src="https://img.shields.io/badge/C%2B%2B20-JUCE%208.0.6-6C6C78?style=flat-square&labelColor=1E1E22" alt="C++20 JUCE 8.0.6" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/asyiraafnufail/Preverb?style=flat-square&color=6C6C78&labelColor=1E1E22" alt="License GPL-3.0" />
+    <img src="https://img.shields.io/badge/license-GPL--3.0-6C6C78?style=flat-square&labelColor=1E1E22" alt="License GPL-3.0" />
   </a>
 </p>
 

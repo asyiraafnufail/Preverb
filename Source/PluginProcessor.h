@@ -17,7 +17,7 @@ class PreVerbAudioProcessor : public juce::AudioProcessor,
 {
 public:
     static constexpr float kTriggerThresholdLinear = 0.0158489319f; // -36 dBFS
-    static constexpr float kClipThresholdLinear = 0.999f;
+    static constexpr float kHotInputThresholdLinear = 1.12201845f;  // +1.0 dBFS (non-blocking warning)
     static constexpr float kPreRollCapacityMs = 100.0f;             // >= 50 ms ring buffer
     static constexpr float kPreRollPrependMs = 20.0f;               // 20 ms consonant pre-roll
     static constexpr float kMinTrimSpan = 0.02f;
@@ -85,6 +85,7 @@ public:
     double getHostBpm() const noexcept { return hostBpm.load (std::memory_order_acquire); }
     bool isUsingFallbackBpm() const noexcept { return usingFallbackBpm.load (std::memory_order_acquire); }
     float getLiveInputPeak() const noexcept { return liveInputPeak.load (std::memory_order_acquire); }
+    bool hasHotInputWarning() const noexcept { return hotInputWarning.load (std::memory_order_acquire); }
     int getActiveLengthIndex() const noexcept;
 
 private:
@@ -124,6 +125,7 @@ private:
 
     // Live metering for ARMED state
     std::atomic<float> liveInputPeak { 0.0f };
+    std::atomic<bool> hotInputWarning { false };
 
     // Audition playback state (audio thread)
     std::atomic<int> requestedPreviewMode { static_cast<int> (PreviewMode::None) };

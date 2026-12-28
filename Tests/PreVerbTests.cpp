@@ -202,6 +202,29 @@ int main()
         check (allValid, "Waveform peaks array has 2048 valid normalized bins");
     }
 
+    // Test 7: Hot 32-bit float vocal burst (+3 dBFS, 1.414f) renders cleanly & normalizes to <= -1.0 dBTP
+    {
+        auto hotBurst = makeSyntheticVocalBurst (sampleRate, 350);
+        const float currentPeak = hotBurst.getMagnitude (0, hotBurst.getNumSamples());
+        if (currentPeak > 0.0f)
+            hotBurst.applyGain (1.414f / currentPeak);
+
+        RenderParams p;
+        p.sampleRate = sampleRate;
+        p.bpm = 128.0;
+        p.lengthIndex = 3;
+
+        auto res = SwellRenderer::renderSwell (hotBurst, p, tempDir);
+        check (res.success, "Hot +3 dBFS 32-bit float input renders cleanly", res.errorMessage);
+        if (res.success)
+        {
+            const float outPeak = res.buffer.getMagnitude (0, res.buffer.getNumSamples());
+            check (outPeak <= 0.892f && outPeak > 0.01f,
+                   "Hot input output peak-normalized <= -1.0 dBTP",
+                   "outPeak=" + juce::String (outPeak));
+        }
+    }
+
     // Cleanup temp directory
     tempDir.deleteRecursively();
 

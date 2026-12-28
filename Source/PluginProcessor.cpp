@@ -186,7 +186,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                     captureTargetSamples = juce::jmin (stagingCaptureBuffer.getNumSamples(),
                                                        preRollPrependSamples + sliceSamples);
                     captureWritePos = 0;
-                    captureClipped = (absPeak >= kClipThresholdLinear);
+                    captureClipped = (absPeak >= kHotInputThresholdLinear);
 
                     int readIdx = preRollWritePos - preRollPrependSamples;
                     if (readIdx < 0)
@@ -213,7 +213,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             }
             else
             {
-                if (absPeak >= kClipThresholdLinear)
+                if (absPeak >= kHotInputThresholdLinear)
                     captureClipped = true;
 
                 if (captureWritePos < captureTargetSamples)
@@ -371,6 +371,7 @@ void PreVerbAudioProcessor::toggleArm()
     {
         renderer.clearError();
         liveInputPeak.store (0.0f, std::memory_order_release);
+        hotInputWarning.store (false, std::memory_order_release);
         captureHandOffReady.store (false, std::memory_order_release);
         armRequested.store (true, std::memory_order_release);
         renderer.setState (PluginState::Armed);
@@ -460,17 +461,32 @@ void PreVerbAudioProcessor::timerCallback()
 
         captureHandOffReady.store (false, std::memory_order_release);
 
-        if (clipped)
+        bool hasNonFinite = false;
+        for (int ch = 0; ch < dryCopy.getNumChannels() && ! hasNonFinite; ++ch)
         {
-            renderer.setErrorState ("CAPTURE FAILED: INPUT CLIPPED. LOWER GAIN AND RE-ARM.");
+            const float* data = dryCopy.getReadPointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                if (! std::isfinite (data[i]))
+                {
+                    hasNonFinite = true;
+                    break;
+                }
+            }
         }
-        else if (numSamples <= 0)
+
+        if (numSamples <= 0)
         {
             renderer.setErrorState ("CAPTURE FAILED: SIGNAL TOO QUIET. CHECK ROUTING AND RE-ARM.");
         }
+        else if (hasNonFinite)
+        {
+            renderer.setErrorState ("CAPTURE FAILED: INVALID AUDIO SIGNAL (NAN/INF). CHECK INSERT CHAIN.");
+        }
         else
         {
-            // Reset trim handles to full slice for each newly captured recording.
+            // Keep hot 32-bit float captures working; show non-blocking warning if > +1.0 dBFS.
+            hotInputWarning.store (clipped, std::memory_order_release);
             trimStartNorm.store (0.0f, std::memory_order_release);
             trimEndNorm.store (1.0f, std::memory_order_release);
             renderer.setDrySliceAndRender (dryCopy, collectRenderParams());

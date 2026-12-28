@@ -912,7 +912,17 @@ void PreVerbAudioProcessorEditor::drawToolbarReadouts (juce::Graphics& g)
     }
 
     if (infoText.isNotEmpty())
+    {
         g.drawText (infoText, durationReadoutBounds, juce::Justification::centredLeft, false);
+
+        if (processor.hasHotInputWarning() && processor.getPluginState() == PluginState::Ready)
+        {
+            const int infoW = static_cast<int> (std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), infoText))) + 8;
+            auto warnBounds = durationReadoutBounds.withTrimmedLeft (infoW);
+            g.setColour (PreVerbTheme::stateDanger);
+            g.drawText ("HOT IN", warnBounds, juce::Justification::centredLeft, false);
+        }
+    }
 
     // Zoom factor readout (1.0x .. 16.0x)
     g.setFont (lookAndFeel.getSemiBoldFont (11.0f));

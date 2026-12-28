@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="PreVerb icon">
+  <rect x="1" y="1" width="126" height="126" rx="16" fill="#141416" stroke="#2E2E34" stroke-width="2"/>
+  <rect x="14" y="14" width="100" height="100" rx="8" fill="#1E1E22" stroke="#6C6C78" stroke-width="1.5"/>
+
+  <!-- Beat grid -->
+  <line x1="39" y1="22" x2="39" y2="106" stroke="#2E2E34" stroke-width="1.5"/>
+  <line x1="64" y1="22" x2="64" y2="106" stroke="#2E2E34" stroke-width="1.5"/>
+  <line x1="89" y1="22" x2="89" y2="106" stroke="#2E2E34" stroke-width="1.5"/>
+  <line x1="22" y1="64" x2="106" y2="64" stroke="#2E2E34" stroke-width="1.5"/>
+
+  <!-- Reverse swell silhouette -->
+  <path d="M 24 64
+           C 42 63, 58 58, 74 47
+           C 87 38, 94 29, 101 24
+           L 104 64
+           L 101 104
+           C 94 99, 87 90, 74 81
+           C 58 70, 42 65, 24 64 Z"
+        fill="#FF5A1F"/>
+
+  <line x1="24" y1="64" x2="104" y2="64" stroke="#141416" stroke-opacity="0.45" stroke-width="1.2"/>
+  <line x1="104" y1="24" x2="104" y2="104" stroke="#F0F0F2" stroke-width="2"/>
+</svg>

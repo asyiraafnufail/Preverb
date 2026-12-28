@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="PreVerb logo">
+  <rect x="0.5" y="0.5" width="639" height="159" rx="6" fill="#141416" stroke="#2E2E34" stroke-width="1"/>
+
+  <!-- Emblem frame -->
+  <rect x="28" y="28" width="104" height="104" rx="5" fill="#1E1E22" stroke="#6C6C78" stroke-width="1"/>
+
+  <!-- Beat subdivision hairlines -->
+  <line x1="54" y1="36" x2="54" y2="124" stroke="#2E2E34" stroke-width="1"/>
+  <line x1="80" y1="36" x2="80" y2="124" stroke="#2E2E34" stroke-width="1"/>
+  <line x1="106" y1="36" x2="106" y2="124" stroke="#2E2E34" stroke-width="1"/>
+  <!-- Zero-crossing line -->
+  <line x1="36" y1="80" x2="124" y2="80" stroke="#2E2E34" stroke-width="1"/>
+
+  <!-- Reverse reverb swell silhouette (builds smoothly left to right) -->
+  <path d="M 38 80
+           C 56 79, 72 74, 88 64
+           C 101 55, 110 46, 118 40
+           L 122 80
+           L 118 120
+           C 110 114, 101 105, 88 96
+           C 72 86, 56 81, 38 80 Z"
+        fill="#FF5A1F"/>
+
+  <!-- Subtle zero-line over waveform -->
+  <line x1="38" y1="80" x2="122" y2="80" stroke="#141416" stroke-opacity="0.45" stroke-width="1"/>
+
+  <!-- Peak onset marker -->
+  <line x1="122" y1="40" x2="122" y2="120" stroke="#F0F0F2" stroke-width="1.5"/>
+
+  <!-- Wordmark -->
+  <text x="156" y="84"
+        fill="#F0F0F2"
+        font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="48"
+        font-weight="600"
+        letter-spacing="4">PREVERB</text>
+
+  <!-- Subtitle -->
+  <text x="159" y="112"
+        fill="#8A8A94"
+        font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12"
+        font-weight="500"
+        letter-spacing="2.4">AUTO REVERSE REVERB SWELL  ·  VST3</text>
+
+  <!-- Version tag (flat, 1px hairline border) -->
+  <rect x="546" y="64" width="66" height="28" rx="3" fill="#1E1E22" stroke="#6C6C78" stroke-width="1"/>
+  <text x="579" y="82"
+        text-anchor="middle"
+        fill="#F0F0F2"
+        font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="12"
+        font-weight="600"
+        letter-spacing="0.5">v1.0.0</text>
+</svg>

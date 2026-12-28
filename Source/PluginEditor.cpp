@@ -434,13 +434,16 @@ void WaveformView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (meterRect.withWidth (meterRect.getWidth() * normDb), 2.0f);
         }
 
-        const float threshX = meterRect.getX() + meterRect.getWidth() * 0.40f;
+        const float threshDb = juce::jlimit (-60.0f, -6.0f, processor.getThresholdDb());
+        const float threshNorm = juce::jlimit (0.0f, 1.0f, (threshDb + 60.0f) / 60.0f);
+        const float threshX = meterRect.getX() + meterRect.getWidth() * threshNorm;
         g.setColour (PreVerbTheme::textPrimary);
         g.drawVerticalLine (static_cast<int> (std::llround (threshX)), meterRect.getY() - 3.0f, meterRect.getBottom() + 3.0f);
 
         g.setFont (lookAndFeel.getMediumFont (10.0f).withExtraKerningFactor (0.04f));
         g.setColour (PreVerbTheme::textMuted);
-        g.drawText ("LISTENING FOR VOCAL (-36 dBFS THRESHOLD)",
+        const auto threshText = "LISTENING FOR VOCAL (" + juce::String (static_cast<int> (std::llround (threshDb))) + " dBFS THRESHOLD)";
+        g.drawText (threshText,
                     inner.translated (0.0f, 14.0f),
                     juce::Justification::centred,
                     false);
@@ -521,6 +524,22 @@ void WaveformView::paint (juce::Graphics& g)
         g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
         g.setColour (PreVerbTheme::textMuted);
         g.drawText ("CLICK ARM AND PLAY VOCAL TO CAPTURE", inner, juce::Justification::centred, false);
+    }
+
+    // Real-time playhead cursor during PLAY (in SWELL view) and RAW (in RAW view).
+    const float progress = processor.getPreviewProgressNorm();
+    const auto pMode = processor.getActivePreviewMode();
+    const bool showPlayhead = (progress >= 0.0f)
+                              && ((viewMode == WaveformViewMode::Swell && pMode == PreviewMode::Swell)
+                                  || (viewMode == WaveformViewMode::Raw && pMode == PreviewMode::Raw));
+    if (showPlayhead)
+    {
+        const float px = normToX (progress, inner);
+        if (px >= inner.getX() && px <= inner.getRight())
+        {
+            g.setColour (PreVerbTheme::textPrimary);
+            g.fillRect (px - 0.75f, inner.getY(), 1.5f, inner.getHeight());
+        }
     }
 
     // Subtle horizontal viewport scrollbar indicator when zoomed in (> 1.0x).
@@ -609,7 +628,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
 
     addAndMakeVisible (waveformView);
 
-    // Control strip action buttons (all 44px tall, explicit tab order 1..4)
+    // Control strip action buttons (all 44px tall, explicit tab order 1..5)
     armButton.setClickingTogglesState (false);
     armButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
     armButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
@@ -618,7 +637,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     armButton.setWantsKeyboardFocus (true);
     armButton.setExplicitFocusOrder (1);
     armButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    armButton.setTooltip ("Arm PreVerb to capture the next vocal syllable above -36 dBFS");
+    armButton.setTooltip ("Arm PreVerb to auto-capture when input exceeds THRESH");
     armButton.onClick = [this]
     {
         processor.toggleArm();
@@ -627,13 +646,28 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
     addAndMakeVisible (armButton);
 
+    nowButton.setClickingTogglesState (false);
+    nowButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
+    nowButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
+    nowButton.setWantsKeyboardFocus (true);
+    nowButton.setExplicitFocusOrder (2);
+    nowButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    nowButton.setTooltip ("Capture immediately without waiting for threshold crossing");
+    nowButton.onClick = [this]
+    {
+        processor.triggerManualCaptureNow();
+        updateControlStates();
+        repaint();
+    };
+    addAndMakeVisible (nowButton);
+
     playButton.setClickingTogglesState (false);
     playButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
     playButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
     playButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     playButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     playButton.setWantsKeyboardFocus (true);
-    playButton.setExplicitFocusOrder (2);
+    playButton.setExplicitFocusOrder (3);
     playButton.setTooltip ("Audition the rendered reverse reverb swell");
     playButton.onClick = [this]
     {
@@ -648,7 +682,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     rawPlayButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     rawPlayButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     rawPlayButton.setWantsKeyboardFocus (true);
-    rawPlayButton.setExplicitFocusOrder (3);
+    rawPlayButton.setExplicitFocusOrder (4);
     rawPlayButton.setTooltip ("Audition the trimmed raw dry recording without effects");
     rawPlayButton.onClick = [this]
     {
@@ -659,28 +693,32 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
 
     dragWavButton.setClickingTogglesState (false);
     dragWavButton.setWantsKeyboardFocus (true);
-    dragWavButton.setExplicitFocusOrder (4);
+    dragWavButton.setExplicitFocusOrder (5);
     dragWavButton.setTooltip ("Drag rendered 32-bit float WAV onto the FL Studio Playlist");
     addAndMakeVisible (dragWavButton);
 
-    // 6 rotary knobs in exact PRD order (focus order 5..10)
+    // 8 rotary knobs (focus order 6..13)
     auto& apvts = processor.getAPVTS();
 
     sliceKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SLICE", apvts, PreVerbAudioProcessor::kParamSliceMs,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 5);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 6);
+
+    threshKnob = std::make_unique<PreVerbKnobControl> (
+        lookAndFeel, "THRESH", apvts, PreVerbAudioProcessor::kParamThreshDb,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 7);
 
     lengthKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LENGTH", apvts, PreVerbAudioProcessor::kParamLength,
-        [] (double v) { return formatLengthChoice (v); }, 6);
+        [] (double v) { return formatLengthChoice (v); }, 8);
 
     sizeKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SIZE", apvts, PreVerbAudioProcessor::kParamSize,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 7);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 9);
 
     hpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "HPF", apvts, PreVerbAudioProcessor::kParamHpfHz,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 8);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 10);
 
     lpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LPF", apvts, PreVerbAudioProcessor::kParamLpfHz,
@@ -689,18 +727,24 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
             if (v >= 1000.0)
                 return juce::String (v / 1000.0, 1) + " kHz";
             return juce::String (static_cast<int> (std::llround (v))) + " Hz";
-        }, 9);
+        }, 11);
 
     curveKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "CURVE", apvts, PreVerbAudioProcessor::kParamCurve,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 10);
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 12);
+
+    outKnob = std::make_unique<PreVerbKnobControl> (
+        lookAndFeel, "OUT", apvts, PreVerbAudioProcessor::kParamOutputDb,
+        [] (double v) { return juce::String (v, 1) + " dB"; }, 13);
 
     addAndMakeVisible (*sliceKnob);
+    addAndMakeVisible (*threshKnob);
     addAndMakeVisible (*lengthKnob);
     addAndMakeVisible (*sizeKnob);
     addAndMakeVisible (*hpfKnob);
     addAndMakeVisible (*lpfKnob);
     addAndMakeVisible (*curveKnob);
+    addAndMakeVisible (*outKnob);
 
     updateControlStates();
     setSize (kWindowWidth, kWindowHeight);
@@ -741,14 +785,17 @@ void PreVerbAudioProcessorEditor::resized()
 
     waveformView.setBounds (waveformBounds);
 
-    // Control Strip: left action group 212px + 12px gap + right knob group 384px = 608px
+    // Control Strip: left action group 212px + 12px gap + right knob group 504px = 728px
     auto strip = controlStripBounds;
     auto actionArea = strip.removeFromLeft (212);
     strip.removeFromLeft (12);
     auto knobArea = strip;
 
     auto topRow = actionArea.removeFromTop (44);
-    armButton.setBounds (topRow);
+    armButton.setBounds (topRow.removeFromLeft (142));
+    topRow.removeFromLeft (6);
+    nowButton.setBounds (topRow.removeFromLeft (64));
+
     actionArea.removeFromTop (8);
     auto bottomRow = actionArea.removeFromTop (44);
     playButton.setBounds (bottomRow.removeFromLeft (64));
@@ -757,13 +804,15 @@ void PreVerbAudioProcessorEditor::resized()
     bottomRow.removeFromLeft (6);
     dragWavButton.setBounds (bottomRow.removeFromLeft (80));
 
-    constexpr int knobSlotWidth = 64; // 6 * 64 = 384px
+    constexpr int knobSlotWidth = 63; // 8 * 63 = 504px
     if (sliceKnob != nullptr)  sliceKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
+    if (threshKnob != nullptr) threshKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (lengthKnob != nullptr) lengthKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (sizeKnob != nullptr)   sizeKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (hpfKnob != nullptr)    hpfKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (lpfKnob != nullptr)    lpfKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (curveKnob != nullptr)  curveKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
+    if (outKnob != nullptr)    outKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
 }
 
 void PreVerbAudioProcessorEditor::timerCallback()
@@ -801,6 +850,10 @@ void PreVerbAudioProcessorEditor::updateControlStates()
     armButton.setToggleState (isArmed, juce::dontSendNotification);
     armButton.setButtonText (isArmed ? "ARMED" : "ARM");
     armButton.setMouseCursor (armButton.isEnabled() ? juce::MouseCursor::PointingHandCursor
+                                                    : juce::MouseCursor::NormalCursor);
+
+    nowButton.setEnabled (! isProcessing);
+    nowButton.setMouseCursor (nowButton.isEnabled() ? juce::MouseCursor::PointingHandCursor
                                                     : juce::MouseCursor::NormalCursor);
 
     const bool playingSwell = (mode == PreviewMode::Swell);

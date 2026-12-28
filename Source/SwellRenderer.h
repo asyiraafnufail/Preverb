@@ -24,6 +24,7 @@ struct RenderParams
     double sampleRate = 44100.0;
     float trimStart = 0.0f;    // 0.0..1.0 normalized dry slice start
     float trimEnd = 1.0f;      // 0.0..1.0 normalized dry slice end
+    float outputDb = -3.0f;    // -24.0..0.0 dB output trim after -1.0 dBTP normalize
 };
 
 struct RenderResult
@@ -39,7 +40,7 @@ class SwellRenderer : public juce::Thread
 {
 public:
     static constexpr size_t kNumWaveformPeaks = 2048;
-    static constexpr float kReverbDamping = 0.5f;
+    static constexpr float kReverbDamping = 0.30f;
     static constexpr float kNormalizeCeiling = 0.891250938f; // -1.0 dBTP
     static constexpr float kMicroFadeMs = 5.0f;
 
@@ -49,7 +50,9 @@ public:
     static double beatsForLengthIndex (int index) noexcept;
     static int computeTargetSamples (int lengthIndex, double bpm, double sampleRate) noexcept;
     static std::array<float, kNumWaveformPeaks> computePeaks (const juce::AudioBuffer<float>& buffer) noexcept;
+    static constexpr int kDefaultMaxBounceFiles = 30;
     static juce::File getDefaultBouncesDir();
+    static void pruneOldBounces (const juce::File& bounceDir, int maxFilesToKeep = kDefaultMaxBounceFiles);
     static bool writeWavFile (const juce::AudioBuffer<float>& buffer,
                               double sampleRate,
                               const juce::File& targetFile,

@@ -16,18 +16,19 @@ class PreVerbAudioProcessor : public juce::AudioProcessor,
                               private juce::Timer
 {
 public:
-    static constexpr float kTriggerThresholdLinear = 0.0158489319f; // -36 dBFS
     static constexpr float kHotInputThresholdLinear = 1.12201845f;  // +1.0 dBFS (non-blocking warning)
     static constexpr float kPreRollCapacityMs = 100.0f;             // >= 50 ms ring buffer
     static constexpr float kPreRollPrependMs = 20.0f;               // 20 ms consonant pre-roll
     static constexpr float kMinTrimSpan = 0.02f;
 
     static constexpr const char* kParamSliceMs = "sliceMs";
+    static constexpr const char* kParamThreshDb = "threshDb";
     static constexpr const char* kParamLength = "lengthChoice";
     static constexpr const char* kParamSize = "size";
     static constexpr const char* kParamHpfHz = "hpfHz";
     static constexpr const char* kParamLpfHz = "lpfHz";
     static constexpr const char* kParamCurve = "curve";
+    static constexpr const char* kParamOutputDb = "outputDb";
 
     PreVerbAudioProcessor();
     ~PreVerbAudioProcessor() override;
@@ -61,6 +62,7 @@ public:
 
     // UI actions
     void toggleArm();
+    void triggerManualCaptureNow();
     void triggerPreview() { triggerPreviewSwell(); }
     void triggerPreviewSwell();
     void triggerPreviewRaw();
@@ -68,6 +70,7 @@ public:
 
     PreviewMode getActivePreviewMode() const noexcept { return static_cast<PreviewMode> (activePreviewMode.load (std::memory_order_acquire)); }
     bool isPreviewPlaying() const noexcept { return getActivePreviewMode() != PreviewMode::None; }
+    float getPreviewProgressNorm() const noexcept { return previewProgressNorm.load (std::memory_order_acquire); }
 
     // Trim range controls (normalized 0..1 on captured dry slice)
     float getTrimStartNorm() const noexcept { return trimStartNorm.load (std::memory_order_acquire); }
@@ -86,6 +89,7 @@ public:
     bool isUsingFallbackBpm() const noexcept { return usingFallbackBpm.load (std::memory_order_acquire); }
     float getLiveInputPeak() const noexcept { return liveInputPeak.load (std::memory_order_acquire); }
     bool hasHotInputWarning() const noexcept { return hotInputWarning.load (std::memory_order_acquire); }
+    float getThresholdDb() const noexcept { return threshDbAtomic.load (std::memory_order_acquire); }
     int getActiveLengthIndex() const noexcept;
 
 private:
@@ -115,7 +119,11 @@ private:
 
     // Cached parameters for lock-free audio thread reads
     std::atomic<float> sliceMsAtomic { 350.0f };
+    std::atomic<float> threshDbAtomic { -36.0f };
+    std::atomic<float> triggerThresholdLinear { 0.0158489319f };
+    std::atomic<float> outputGainAtomic { 0.70794578f }; // -3.0 dB
     std::atomic<bool> armRequested { false };
+    std::atomic<bool> manualCaptureRequested { false };
     std::atomic<float> trimStartNorm { 0.0f };
     std::atomic<float> trimEndNorm { 1.0f };
 
@@ -131,6 +139,7 @@ private:
     std::atomic<int> requestedPreviewMode { static_cast<int> (PreviewMode::None) };
     std::atomic<int> activePreviewMode { static_cast<int> (PreviewMode::None) };
     std::atomic<bool> previewStopRequested { false };
+    std::atomic<float> previewProgressNorm { -1.0f };
     int previewReadPos = 0;
     int previewStartSample = 0;
     int previewEndSample = 0;

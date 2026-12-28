@@ -112,7 +112,7 @@ class PreVerbAudioProcessorEditor : public juce::AudioProcessorEditor,
                                     private juce::Timer
 {
 public:
-    static constexpr int kWindowWidth = 640;
+    static constexpr int kWindowWidth = 760;
     static constexpr int kWindowHeight = 368;
 
     explicit PreVerbAudioProcessorEditor (PreVerbAudioProcessor&);
@@ -141,17 +141,20 @@ private:
 
     // Control strip action buttons
     juce::TextButton armButton { "ARM" };
+    juce::TextButton nowButton { "NOW" };
     juce::TextButton playButton { "PLAY" };
     juce::TextButton rawPlayButton { "RAW" };
     DragWavButton dragWavButton;
 
-    // 6 rotary knobs
+    // 8 rotary knobs
     std::unique_ptr<PreVerbKnobControl> sliceKnob;
+    std::unique_ptr<PreVerbKnobControl> threshKnob;
     std::unique_ptr<PreVerbKnobControl> lengthKnob;
     std::unique_ptr<PreVerbKnobControl> sizeKnob;
     std::unique_ptr<PreVerbKnobControl> hpfKnob;
     std::unique_ptr<PreVerbKnobControl> lpfKnob;
     std::unique_ptr<PreVerbKnobControl> curveKnob;
+    std::unique_ptr<PreVerbKnobControl> outKnob;
 
     juce::Rectangle<int> topBarBounds;
     juce::Rectangle<int> toolbarBounds;

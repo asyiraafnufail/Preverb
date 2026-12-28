@@ -19,19 +19,21 @@
 7. User drags **DRAG WAV** directly onto the FL Studio Playlist right before the vocal clip.
 
 ## 4. Exposed Parameters & Fixed MVP Defaults
-Six parameters are exposed in APVTS and rendered as 6 rotary knobs in `docs/design-preverb.md`:
-- `SLICE`: `150 ms` to `800 ms` (capture duration after threshold crossing).
+Eight parameters are exposed in APVTS and rendered as 8 rotary knobs in `docs/design-preverb.md`:
+- `SLICE`: `150 ms` to `800 ms` (capture duration after threshold crossing or manual `NOW`).
+- `THRESH`: `-60 dB` to `-6 dB` (default `-36 dB`, auto-capture trigger threshold).
 - `LENGTH`: `1/2 Beat`, `1 Beat`, `2 Beats`, `1 Bar`, `2 Bars` (`0.5, 1, 2, 4, 8` beats in 4/4 time, synced to host BPM; fallback `120 BPM` if host tempo is unavailable).
-- `SIZE`: `0%` to `100%` (reverb room size / decay character).
+- `SIZE`: `0%` to `100%` (default `85%`, mapped to musical reverb room size `0.50` to `0.99`).
 - `HPF`: `20 Hz` to `1000 Hz` (high-pass filter cutoff).
 - `LPF`: `1000 Hz` to `20000 Hz` (low-pass filter cutoff).
-- `CURVE`: `Linear` to `Exponential` (swell fade-in envelope shape).
+- `CURVE`: `0%` (early full-bar rise) to `100%` (late tight rush), default `30%`, using zero-phase RMS envelope-guided shaping.
+- `OUT`: `-24.0 dB` to `0.0 dB` (default `-3.0 dB`, output trim applied after `-1.0 dBTP` peak normalization and on `RAW` preview).
 
-Fixed MVP internal defaults (not separate UI knobs in v1):
-- Trigger threshold: `-36 dBFS`.
-- Reverb damping: `0.5`.
-- Pre-roll prepend window: `20 ms` (read from a `>= 50 ms` circular ring buffer).
+Fixed internal defaults (not separate UI knobs):
+- Reverb damping: `0.30`.
+- Pre-roll prepend window: `20 ms` (read from a `100 ms` circular ring buffer).
 - Output ceiling: `-1.0 dBTP` peak normalization with `5 ms` micro fade-in/out.
+- Bounce auto-cleanup: keeps the newest `30` `PreVerb_*.wav` files in `%LOCALAPPDATA%\PreVerb\Bounces\`.
 
 ## 5. Functional Requirements (MVP)
 - **FR-01:** Format: VST3 (64-bit Windows), built with CMake + JUCE.

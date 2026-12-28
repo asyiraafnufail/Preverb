@@ -1,6 +1,7 @@
 #include "SwellRenderer.h"
 #include <cmath>
 #include <algorithm>
+#include <vector>
 
 SwellRenderer::SwellRenderer()
     : juce::Thread ("PreVerb SwellRenderer")
@@ -70,6 +71,37 @@ juce::File SwellRenderer::getDefaultBouncesDir()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
         .getChildFile ("PreVerb")
         .getChildFile ("Bounces");
+}
+
+void SwellRenderer::pruneOldBounces (const juce::File& bounceDir, int maxFilesToKeep)
+{
+    if (! bounceDir.isDirectory() || maxFilesToKeep < 0)
+        return;
+
+    auto files = bounceDir.findChildFiles (juce::File::findFiles, false, "PreVerb_*.wav");
+    if (files.size() <= maxFilesToKeep)
+        return;
+
+    struct FileAgeComparator
+    {
+        static int compareElements (const juce::File& a, const juce::File& b)
+        {
+            const auto ta = a.getLastModificationTime().toMilliseconds();
+            const auto tb = b.getLastModificationTime().toMilliseconds();
+            if (ta > tb) return -1;
+            if (ta < tb) return 1;
+            return b.getFileName().compareNatural (a.getFileName());
+        }
+    };
+
+    FileAgeComparator comparator;
+    files.sort (comparator);
+
+    for (int i = maxFilesToKeep; i < files.size(); ++i)
+    {
+        // Silently ignore files currently locked by FL Studio.
+        files.getReference (i).deleteFile();
+    }
 }
 
 bool SwellRenderer::writeWavFile (const juce::AudioBuffer<float>& buffer,
@@ -166,7 +198,8 @@ RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlic
     }
 
     juce::dsp::Reverb::Parameters reverbParams;
-    reverbParams.roomSize = juce::jlimit (0.0f, 1.0f, params.sizePct / 100.0f);
+    const float sizeNorm = juce::jlimit (0.0f, 1.0f, params.sizePct / 100.0f);
+    reverbParams.roomSize = 0.50f + 0.49f * sizeNorm;
     reverbParams.damping = kReverbDamping;
     reverbParams.wetLevel = 1.0f;
     reverbParams.dryLevel = 0.0f;
@@ -212,16 +245,50 @@ RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlic
             outBuffer.copyFrom (ch, dstStart, workBuffer, ch, 0, workSamples);
     }
 
-    // 4. Swell fade-in envelope (CURVE: Linear to Exponential).
-    const float clampedCurve = juce::jlimit (0.0f, 1.0f, params.curve);
-    const float exponent = 1.0f + clampedCurve * 2.5f;
-    const float denom = static_cast<float> (juce::jmax (1, targetSamples - 1));
-    for (int i = 0; i < targetSamples; ++i)
+    // 4. Envelope-guided swell shaping (CURVE: 0% early full-bar rise .. 100% late tight rush).
+    // Prevents double-crushing the already-exponential reversed reverb tail at slow BPMs.
     {
-        const float t = static_cast<float> (i) / denom;
-        const float env = std::pow (t, exponent);
-        outBuffer.setSample (0, i, outBuffer.getSample (0, i) * env);
-        outBuffer.setSample (1, i, outBuffer.getSample (1, i) * env);
+        const int smoothWin = juce::jmax (16, static_cast<int> (std::llround (sampleRate * 0.060)));
+        const float alpha = 1.0f / static_cast<float> (smoothWin);
+
+        std::vector<float> env (static_cast<size_t> (targetSamples), 0.0f);
+        float acc = 0.0f;
+        for (int i = 0; i < targetSamples; ++i)
+        {
+            const float l = outBuffer.getSample (0, i);
+            const float r = outBuffer.getSample (1, i);
+            const float power = 0.5f * (l * l + r * r);
+            acc += alpha * (power - acc);
+            env[static_cast<size_t> (i)] = acc;
+        }
+
+        // Backward smoothing pass for zero-phase RMS envelope.
+        acc = 0.0f;
+        float maxEnv = 0.0f;
+        for (int i = targetSamples - 1; i >= 0; --i)
+        {
+            acc += alpha * (env[static_cast<size_t> (i)] - acc);
+            const float rms = std::sqrt (juce::jmax (0.0f, acc));
+            env[static_cast<size_t> (i)] = rms;
+            if (rms > maxEnv)
+                maxEnv = rms;
+        }
+
+        const float clampedCurve = juce::jlimit (0.0f, 1.0f, params.curve);
+        const float exponent = 0.55f + clampedCurve * 2.25f;
+        const float denom = static_cast<float> (juce::jmax (1, targetSamples - 1));
+        const float safeMaxEnv = juce::jmax (1.0e-6f, maxEnv);
+
+        for (int i = 0; i < targetSamples; ++i)
+        {
+            const float t = static_cast<float> (i) / denom;
+            const float desiredAmp = std::pow (t, exponent);
+            const float normEnv = juce::jmax (1.0e-4f, env[static_cast<size_t> (i)] / safeMaxEnv);
+            // Cap upward lift so ultra-quiet tail noise floor is never blown up (+24 dB max).
+            const float gain = juce::jmin (desiredAmp / normEnv, desiredAmp * 16.0f);
+            outBuffer.setSample (0, i, outBuffer.getSample (0, i) * gain);
+            outBuffer.setSample (1, i, outBuffer.getSample (1, i) * gain);
+        }
     }
 
     // 5. High-pass & Low-pass filters (juce::dsp::StateVariableTPTFilter).
@@ -252,7 +319,7 @@ RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlic
         lpfFilter.process (ctx);
     }
 
-    // 6. Peak normalize (-1.0 dBTP ceiling).
+    // 6. Peak normalize (-1.0 dBTP ceiling) then apply OUT volume trim (-24..0 dB).
     const float peak = outBuffer.getMagnitude (0, targetSamples);
     if (! std::isfinite (peak) || peak < 1.0e-6f)
     {
@@ -260,7 +327,8 @@ RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlic
         return result;
     }
 
-    const float gain = kNormalizeCeiling / peak;
+    const float outGain = juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 0.0f, params.outputDb));
+    const float gain = (kNormalizeCeiling / peak) * outGain;
     outBuffer.applyGain (gain);
 
     // 7. Micro fade-in/out (5 ms) to prevent clicks.
@@ -294,6 +362,10 @@ RenderResult SwellRenderer::renderSwell (const juce::AudioBuffer<float>& drySlic
         result.errorMessage = writeError;
         return result;
     }
+
+    // Auto-cleanup older bounce files when writing to the default bounces directory.
+    if (bounceDirOverride.getFullPathName().isEmpty())
+        pruneOldBounces (bounceDir, kDefaultMaxBounceFiles);
 
     result.buffer = std::move (outBuffer);
     result.exportedFile = wavFile;

@@ -6,7 +6,7 @@
 - **Style:** Functional Industrial Minimalism (flat surfaces, crisp 1px borders, zero drop-shadows, zero neon glows, zero fake skeuomorphic screws/textures).
 - **Theme:** Fixed dark surface tailored for FL Studio mixer workflows and long studio sessions (see Section 8 Rationale).
 - **Layout:** Single-window fixed-aspect interface, optimized for fast drag-and-drop alongside the FL Studio Playlist.
-- **Window Size:** `640 × 368 px` (compact, landscape, non-intrusive).
+- **Window Size:** `760 × 368 px` (compact, landscape, non-intrusive).
 
 ### Three Dials (antislop Part 3)
 | Dial | Value | Meaning in PreVerb |
@@ -64,39 +64,42 @@ Palette discipline (R-29): matte neutral surfaces (`bg.base`, `bg.panel`, border
   - Parameter Values & Host BPM: `12px`, SemiBold (`600`), tabular numerals, `text.primary`.
   - Buttons: `11px`, SemiBold (`600`), uppercase, tracking `+0.04em`.
 
-## 4. Layout Structure (`640 × 368 px` Exact Math)
-Divided into 4 horizontal rows inside `16px` outer padding (`608px` inner width):
+## 4. Layout Structure (`760 × 368 px` Exact Math)
+Divided into 4 horizontal rows inside `16px` outer padding (`728px` inner width):
 `16 (top) + 36 (Top Bar) + 10 (gap) + 28 (Waveform Toolbar) + 6 (gap) + 148 (Waveform Area) + 12 (gap) + 96 (Control Strip) + 16 (bottom) = 368 px`.
 
-1. **Top Bar (`608 × 36 px`):**
+1. **Top Bar (`728 × 36 px`):**
    - Left: Logo wordmark `PREVERB` (plain bold text, no decorative icon or pill).
    - Center-Right: Functional read-only Host BPM readout in a flat `1px`-bordered (`border.control`, `3px` radius) tabular box (e.g., `128 BPM`, or `120 BPM (Fallback)` when host tempo is unavailable). Not a glowing capsule badge (R-09).
    - Right: Real-state indicator dot (`6px` solid circle, zero glow, zero pulse) + explicit uppercase status text (`IDLE` / `ARMED` / `PROCESSING` / `READY` / `ERROR`). Status is always readable without relying on color alone.
 
-2. **Waveform Toolbar (`608 × 28 px`):**
-   - Left: `SWELL` (`64px`) and `RAW` (`56px`) view toggles + muted tabular duration readout (`TRIM: 240 ms` or `LEN: 1 Bar`).
+2. **Waveform Toolbar (`728 × 28 px`):**
+   - Left: `SWELL` (`64px`) and `RAW` (`56px`) view toggles + muted tabular duration readout (`TRIM: 240 ms` or `LEN: 1 Bar`, plus non-blocking `HOT IN` notice when input exceeds `+1.0 dBFS`).
    - Right: Zoom controls `-` (`28px`), zoom readout (`1.0x` to `16.0x`, `42px`), `+` (`28px`), and `RESET` (`48px`).
 
-3. **Waveform & Capture Area (`608 × 148 px`):**
+3. **Waveform & Capture Area (`728 × 148 px`):**
    - Full-width rectangular panel (`bg.panel`, `1px` `border.subtle`, `4px` corner radius).
    - **Zero-crossing center line:** `1px` horizontal line in `border.subtle`.
    - **Vertical beat-subdivision grid markers (`SWELL` view):** Subtle `1px` vertical lines in `border.subtle` spaced to match the active `LENGTH` beat subdivision (`0.5, 1, 2, 4, 8` beats). Functional musical time ruler (R-07), not decorative graph paper.
    - **Waveform silhouette (`2048` peak bins):** Solid `accent.signal` fill in `SWELL` view; solid `text.primary` fill in `RAW` view.
+   - **Real-time Playhead Cursor:** `1.5px` vertical `text.primary` line moving across the waveform during `PLAY` (`SWELL` view) and `RAW` (`RAW` view).
    - **Interactive Trim (`RAW` view):** Dimmed regions outside `[S, E]` + draggable `2px` `accent.signal` Start (`S`) and End (`E`) handles (`#141416` text on `#FF5A1F` tab). Drag release triggers background re-render; double-click resets handle.
    - **Zoom & Pan:** Mouse wheel zoom (`1.0x` to `16.0x`, anchored at cursor), `Shift+Wheel` or background drag to pan, subtle `3px` viewport indicator bar at bottom edge when zoomed in.
 
-4. **Control Strip (`608 × 96 px`):**
+4. **Control Strip (`728 × 96 px`):**
    - **Left Group (`212 px` wide, action buttons in 2 rows with `8 px` vertical gap so every button meets `44 px` height):**
-     - Row 1: `ARM` (`212 × 44 px` toggle button). Idle: `bg.panel` fill, `border.control` `1px` border, `text.primary` text. Armed: solid `accent.signal` fill, `bg.base` (`#141416`) text. **No endless pulse** (R-19).
-     - Row 2 (`6 px` horizontal gaps): `PLAY` (`64 × 44 px`, auditions rendered swell; shows `STOP` while playing), `RAW` (`56 × 44 px`, auditions trimmed dry slice without effects; shows `STOP` while playing), and `DRAG WAV` (`80 × 44 px`, native OS file drag handle; `state.ready` `#E8E8EC` fill with `#141416` text when `READY`, disabled otherwise).
+     - Row 1 (`6 px` gap): `ARM` (`142 × 44 px` toggle; solid `accent.signal` + `#141416` text when armed, no pulse) and `NOW` (`64 × 44 px` instant manual capture without waiting for threshold).
+     - Row 2 (`6 px` gaps): `PLAY` (`64 × 44 px`, auditions rendered swell; shows `STOP` while playing), `RAW` (`56 × 44 px`, auditions trimmed dry slice without effects; shows `STOP` while playing), and `DRAG WAV` (`80 × 44 px`, native OS file drag handle; `state.ready` `#E8E8EC` fill with `#141416` text when `READY`, disabled otherwise).
    - **Horizontal Gap:** `12 px` separating actions from DSP knobs.
-   - **Right Group (`384 px` wide, 6 equal rotary knob slots at `64 px` each):**
-     - `SLICE` (`150 ms` to `800 ms`): capture duration after `-36 dBFS` threshold hit.
+   - **Right Group (`504 px` wide, 8 equal rotary knob slots at `63 px` each):**
+     - `SLICE` (`150 ms` to `800 ms`): capture duration.
+     - `THRESH` (`-60 dB` to `-6 dB`): auto-capture trigger threshold (default `-36 dB`).
      - `LENGTH` (`1/2 Beat`, `1 Beat`, `2 Beats`, `1 Bar`, `2 Bars`): output swell length synced to host BPM.
-     - `SIZE` (`0%` to `100%`): reverb room size / decay character (damping fixed at `0.5` in MVP).
+     - `SIZE` (`0%` to `100%`): reverb room size / decay character (default `85%`, damping `0.30`).
      - `HPF` (`20 Hz` to `1000 Hz`): high-pass filter cutoff.
      - `LPF` (`1000 Hz` to `20000 Hz`): low-pass filter cutoff.
-     - `CURVE` (`Linear` to `Exponential`): swell fade-in shape.
+     - `CURVE` (`0%` early full-bar rise to `100%` late tight rush, default `30%`).
+     - `OUT` (`-24.0 dB` to `0.0 dB`, default `-3.0 dB`): output volume trim after `-1.0 dBTP` normalize.
 
 ## 5. UI & Capture States (R-27)
 All 5 states must display explicit cause and next action in text, never color alone:

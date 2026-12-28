@@ -9,13 +9,19 @@ PreVerbAudioProcessor::PreVerbAudioProcessor()
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     apvts.addParameterListener (kParamSliceMs, this);
+    apvts.addParameterListener (kParamThreshDb, this);
     apvts.addParameterListener (kParamLength, this);
     apvts.addParameterListener (kParamSize, this);
     apvts.addParameterListener (kParamHpfHz, this);
     apvts.addParameterListener (kParamLpfHz, this);
     apvts.addParameterListener (kParamCurve, this);
+    apvts.addParameterListener (kParamOutputDb, this);
 
-    sliceMsAtomic.store (*apvts.getRawParameterValue (kParamSliceMs), std::memory_order_release);
+    sliceMsAtomic.store (apvts.getRawParameterValue (kParamSliceMs)->load(), std::memory_order_release);
+    const float thDb = apvts.getRawParameterValue (kParamThreshDb)->load();
+    threshDbAtomic.store (thDb, std::memory_order_release);
+    triggerThresholdLinear.store (juce::Decibels::decibelsToGain (thDb), std::memory_order_release);
+    outputGainAtomic.store (juce::Decibels::decibelsToGain (apvts.getRawParameterValue (kParamOutputDb)->load()), std::memory_order_release);
 
     startTimerHz (30);
 }
@@ -24,11 +30,13 @@ PreVerbAudioProcessor::~PreVerbAudioProcessor()
 {
     stopTimer();
     apvts.removeParameterListener (kParamSliceMs, this);
+    apvts.removeParameterListener (kParamThreshDb, this);
     apvts.removeParameterListener (kParamLength, this);
     apvts.removeParameterListener (kParamSize, this);
     apvts.removeParameterListener (kParamHpfHz, this);
     apvts.removeParameterListener (kParamLpfHz, this);
     apvts.removeParameterListener (kParamCurve, this);
+    apvts.removeParameterListener (kParamOutputDb, this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PreVerbAudioProcessor::createParameterLayout()
@@ -42,6 +50,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout PreVerbAudioProcessor::creat
         350.0f,
         juce::AudioParameterFloatAttributes().withLabel ("ms")));
 
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID (kParamThreshDb, 1),
+        "Threshold",
+        juce::NormalisableRange<float> (-60.0f, -6.0f, 0.5f),
+        -36.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")));
+
     layout.add (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID (kParamLength, 1),
         "Length",
@@ -52,7 +67,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PreVerbAudioProcessor::creat
         juce::ParameterID (kParamSize, 1),
         "Size",
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
-        75.0f,
+        85.0f,
         juce::AudioParameterFloatAttributes().withLabel ("%")));
 
     juce::NormalisableRange<float> hpfRange (20.0f, 1000.0f, 1.0f);
@@ -77,7 +92,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout PreVerbAudioProcessor::creat
         juce::ParameterID (kParamCurve, 1),
         "Curve",
         juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f),
-        0.65f));
+        0.30f));
+
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID (kParamOutputDb, 1),
+        "Output",
+        juce::NormalisableRange<float> (-24.0f, 0.0f, 0.1f),
+        -3.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
     return layout;
 }
@@ -86,13 +108,11 @@ void PreVerbAudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBl
 {
     currentSampleRate = (sampleRate > 1000.0) ? sampleRate : 44100.0;
 
-    // Pre-allocate >= 50 ms circular pre-roll ring buffer (100 ms capacity).
     preRollCapacity = juce::jmax (128, static_cast<int> (std::ceil (currentSampleRate * (kPreRollCapacityMs / 1000.0))));
     preRollBuffer.setSize (2, preRollCapacity, false, true, false);
     preRollBuffer.clear();
     preRollWritePos = 0;
 
-    // Pre-allocate staging capture buffer for 20 ms pre-roll + max 800 ms SLICE (+ margin = 1000 ms).
     const int maxCaptureSamples = juce::jmax (1024, static_cast<int> (std::ceil (currentSampleRate * 1.0)));
     stagingCaptureBuffer.setSize (2, maxCaptureSamples, false, true, false);
     stagingCaptureBuffer.clear();
@@ -158,6 +178,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                           && (renderer.getState() == PluginState::Armed)
                           && ! captureHandOffReady.load (std::memory_order_acquire);
 
+    const float threshLin = triggerThresholdLinear.load (std::memory_order_acquire);
     const float* inL = buffer.getReadPointer (0);
     const float* inR = (numInChannels > 1) ? buffer.getReadPointer (1) : inL;
 
@@ -166,6 +187,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                                                     static_cast<int> (std::llround (currentSampleRate * (kPreRollPrependMs / 1000.0))));
 
     float blockPeak = 0.0f;
+    bool forceManualNow = armedNow && manualCaptureRequested.exchange (false, std::memory_order_acq_rel);
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -179,8 +201,9 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         {
             if (! isCapturing)
             {
-                if (absPeak >= kTriggerThresholdLinear)
+                if (forceManualNow || absPeak >= threshLin)
                 {
+                    forceManualNow = false;
                     const int sliceMs = static_cast<int> (std::llround (sliceMsAtomic.load (std::memory_order_acquire)));
                     const int sliceSamples = static_cast<int> (std::llround (currentSampleRate * (juce::jlimit (150, 800, sliceMs) / 1000.0)));
                     captureTargetSamples = juce::jmin (stagingCaptureBuffer.getNumSamples(),
@@ -239,7 +262,6 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             captureWritePos = 0;
         }
 
-        // Always update circular pre-roll ring buffer.
         preRollBuffer.setSample (0, preRollWritePos, sL);
         preRollBuffer.setSample (1, preRollWritePos, sR);
         if (++preRollWritePos >= preRollCapacity)
@@ -252,7 +274,10 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     // Audition playback (Swell or Raw dry slice), lock-free without breaking pass-through.
     if (previewStopRequested.exchange (false, std::memory_order_acq_rel))
+    {
         activePreviewMode.store (static_cast<int> (PreviewMode::None), std::memory_order_release);
+        previewProgressNorm.store (-1.0f, std::memory_order_release);
+    }
 
     const int reqMode = requestedPreviewMode.exchange (static_cast<int> (PreviewMode::None), std::memory_order_acq_rel);
     if (reqMode != static_cast<int> (PreviewMode::None))
@@ -265,6 +290,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 previewEndSample = renderBuf->getNumSamples();
                 previewReadPos = 0;
                 previewLastGen = renderer.getActiveRenderGeneration();
+                previewProgressNorm.store (0.0f, std::memory_order_release);
                 activePreviewMode.store (reqMode, std::memory_order_release);
             }
         }
@@ -283,6 +309,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                                                      static_cast<int> (std::llround (tEnd * static_cast<float> (total))));
                     previewReadPos = previewStartSample;
                     previewLastGen = renderer.getActiveRawGeneration();
+                    previewProgressNorm.store (static_cast<float> (previewReadPos) / static_cast<float> (total), std::memory_order_release);
                     activePreviewMode.store (reqMode, std::memory_order_release);
                 }
             }
@@ -297,6 +324,7 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         if (renderBuf == nullptr || curGen != previewLastGen || renderBuf->getNumSamples() <= 0)
         {
             activePreviewMode.store (static_cast<int> (PreviewMode::None), std::memory_order_release);
+            previewProgressNorm.store (-1.0f, std::memory_order_release);
         }
         else
         {
@@ -310,9 +338,14 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                     buffer.addFrom (ch, 0, *renderBuf, srcCh, previewReadPos, toMix);
                 }
                 previewReadPos += toMix;
+                previewProgressNorm.store (static_cast<float> (previewReadPos) / static_cast<float> (juce::jmax (1, previewEndSample)),
+                                           std::memory_order_release);
             }
             if (previewReadPos >= previewEndSample)
+            {
                 activePreviewMode.store (static_cast<int> (PreviewMode::None), std::memory_order_release);
+                previewProgressNorm.store (-1.0f, std::memory_order_release);
+            }
         }
     }
     else if (mode == PreviewMode::Raw)
@@ -322,23 +355,26 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         if (rawBuf == nullptr || curGen != previewLastGen || rawBuf->getNumSamples() <= 0)
         {
             activePreviewMode.store (static_cast<int> (PreviewMode::None), std::memory_order_release);
+            previewProgressNorm.store (-1.0f, std::memory_order_release);
         }
         else
         {
+            const int total = rawBuf->getNumSamples();
             const int segLen = juce::jmax (1, previewEndSample - previewStartSample);
             const int fadeSamples = juce::jmin (segLen / 2,
                                                 juce::jmax (1, static_cast<int> (std::llround (currentSampleRate * 0.005))));
+            const float outGain = outputGainAtomic.load (std::memory_order_acquire);
             const int remaining = previewEndSample - previewReadPos;
             const int toMix = juce::jmin (numSamples, remaining);
 
             for (int i = 0; i < toMix; ++i)
             {
                 const int rel = previewReadPos - previewStartSample;
-                float gain = 1.0f;
+                float gain = outGain;
                 if (rel < fadeSamples)
-                    gain = static_cast<float> (rel) / static_cast<float> (fadeSamples);
+                    gain *= static_cast<float> (rel) / static_cast<float> (fadeSamples);
                 else if (rel >= segLen - fadeSamples)
-                    gain = static_cast<float> (segLen - 1 - rel) / static_cast<float> (fadeSamples);
+                    gain *= static_cast<float> (segLen - 1 - rel) / static_cast<float> (fadeSamples);
 
                 for (int ch = 0; ch < numOutChannels; ++ch)
                 {
@@ -348,8 +384,14 @@ void PreVerbAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 ++previewReadPos;
             }
 
+            previewProgressNorm.store (static_cast<float> (previewReadPos) / static_cast<float> (juce::jmax (1, total)),
+                                       std::memory_order_release);
+
             if (previewReadPos >= previewEndSample)
+            {
                 activePreviewMode.store (static_cast<int> (PreviewMode::None), std::memory_order_release);
+                previewProgressNorm.store (-1.0f, std::memory_order_release);
+            }
         }
     }
 }
@@ -364,6 +406,7 @@ void PreVerbAudioProcessor::toggleArm()
 
     if (cur == PluginState::Armed)
     {
+        manualCaptureRequested.store (false, std::memory_order_release);
         armRequested.store (false, std::memory_order_release);
         renderer.setState (renderer.hasCachedDrySlice() ? PluginState::Ready : PluginState::Idle);
     }
@@ -372,10 +415,25 @@ void PreVerbAudioProcessor::toggleArm()
         renderer.clearError();
         liveInputPeak.store (0.0f, std::memory_order_release);
         hotInputWarning.store (false, std::memory_order_release);
+        manualCaptureRequested.store (false, std::memory_order_release);
         captureHandOffReady.store (false, std::memory_order_release);
         armRequested.store (true, std::memory_order_release);
         renderer.setState (PluginState::Armed);
     }
+}
+
+void PreVerbAudioProcessor::triggerManualCaptureNow()
+{
+    if (renderer.getState() == PluginState::Processing)
+        return;
+
+    stopPreview();
+    renderer.clearError();
+    hotInputWarning.store (false, std::memory_order_release);
+    captureHandOffReady.store (false, std::memory_order_release);
+    manualCaptureRequested.store (true, std::memory_order_release);
+    armRequested.store (true, std::memory_order_release);
+    renderer.setState (PluginState::Armed);
 }
 
 void PreVerbAudioProcessor::triggerPreviewSwell()
@@ -440,6 +498,16 @@ void PreVerbAudioProcessor::parameterChanged (const juce::String& parameterID, f
         return;
     }
 
+    if (parameterID == kParamThreshDb)
+    {
+        threshDbAtomic.store (newValue, std::memory_order_release);
+        triggerThresholdLinear.store (juce::Decibels::decibelsToGain (newValue), std::memory_order_release);
+        return;
+    }
+
+    if (parameterID == kParamOutputDb)
+        outputGainAtomic.store (juce::Decibels::decibelsToGain (newValue), std::memory_order_release);
+
     if (renderer.hasCachedDrySlice() && renderer.getState() != PluginState::Armed)
         reRenderPending.store (true, std::memory_order_release);
 }
@@ -485,7 +553,6 @@ void PreVerbAudioProcessor::timerCallback()
         }
         else
         {
-            // Keep hot 32-bit float captures working; show non-blocking warning if > +1.0 dBFS.
             hotInputWarning.store (clipped, std::memory_order_release);
             trimStartNorm.store (0.0f, std::memory_order_release);
             trimEndNorm.store (1.0f, std::memory_order_release);
@@ -512,6 +579,7 @@ RenderParams PreVerbAudioProcessor::collectRenderParams() const
     p.sampleRate = currentSampleRate;
     p.trimStart = trimStartNorm.load (std::memory_order_acquire);
     p.trimEnd = trimEndNorm.load (std::memory_order_acquire);
+    p.outputDb = apvts.getRawParameterValue (kParamOutputDb)->load (std::memory_order_relaxed);
     return p;
 }
 

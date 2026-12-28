@@ -32,6 +32,12 @@
 
 ---
 
+## Preview
+
+<p align="center">
+  <img src="Assets/preview.png" alt="PreVerb v1.0.0 plugin interface" width="760" />
+</p>
+
 ## Overview
 
 PreVerb automates reverse reverb swells (pre-verbs) from the opening syllable of a vocal track without manual Edison recording, reversing, filtering, or timeline alignment. Built with C++20 and JUCE 8, it runs with zero allocations and zero locks on the real-time audio thread.

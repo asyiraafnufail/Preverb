@@ -14,6 +14,9 @@ PreVerbLookAndFeel::PreVerbLookAndFeel()
     setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
     setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
+    setColour (juce::TooltipWindow::backgroundColourId, PreVerbTheme::bgBase);
+    setColour (juce::TooltipWindow::textColourId, PreVerbTheme::textPrimary);
+    setColour (juce::TooltipWindow::outlineColourId, PreVerbTheme::borderControl);
 }
 
 juce::Font PreVerbLookAndFeel::getMediumFont (float height) const

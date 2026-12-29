@@ -187,10 +187,10 @@ int main()
                resSilent.errorMessage);
     }
 
-    // Test 6: Waveform peaks resolution = 2048 and normalized in [0, 1]
+    // Test 6: Waveform peaks resolution = 4096 and normalized in [0, 1]
     {
         auto peaks = SwellRenderer::computePeaks (dryBurst);
-        bool allValid = (peaks.size() == 2048);
+        bool allValid = (peaks.size() == 4096);
         for (float v : peaks)
         {
             if (! std::isfinite (v) || v < 0.0f || v > 1.0f)
@@ -199,7 +199,7 @@ int main()
                 break;
             }
         }
-        check (allValid, "Waveform peaks array has 2048 valid normalized bins");
+        check (allValid, "Waveform peaks array has 4096 valid normalized bins");
     }
 
     // Test 7: Hot 32-bit float vocal burst (+3 dBFS, 1.414f) renders cleanly & normalizes to <= -1.0 dBTP
@@ -309,6 +309,74 @@ int main()
         check (remaining.size() == 30,
                "pruneOldBounces keeps exactly 30 newest WAV files",
                "remaining=" + juce::String (remaining.size()));
+    }
+
+    // Test 11: Multi-block timeline render (6s vocal track, 2 blocks at 2.0s and 4.5s)
+    {
+        const int totalSamples = static_cast<int> (sampleRate * 6.0);
+        juce::AudioBuffer<float> track (2, totalSamples);
+        track.clear();
+
+        const auto b1 = makeSyntheticVocalBurst (sampleRate, 400);
+        const int pos1 = static_cast<int> (sampleRate * 2.0);
+        const int pos2 = static_cast<int> (sampleRate * 4.5);
+        track.copyFrom (0, pos1, b1, 0, 0, b1.getNumSamples());
+        track.copyFrom (1, pos1, b1, 1, 0, b1.getNumSamples());
+        track.copyFrom (0, pos2, b1, 0, 0, b1.getNumSamples());
+        track.copyFrom (1, pos2, b1, 1, 0, b1.getNumSamples());
+
+        RenderParams tp;
+        tp.sampleRate = sampleRate;
+        tp.bpm = 120.0;
+        tp.lengthIndex = 2; // 2 Beats = 1.0s at 120 BPM
+        tp.outputDb = 0.0f;
+        tp.timelineMode = true;
+        tp.blocks = {
+            { static_cast<float> (pos1) / static_cast<float> (totalSamples),
+              static_cast<float> (pos1 + b1.getNumSamples()) / static_cast<float> (totalSamples) },
+            { static_cast<float> (pos2) / static_cast<float> (totalSamples),
+              static_cast<float> (pos2 + b1.getNumSamples()) / static_cast<float> (totalSamples) }
+        };
+
+        auto res = SwellRenderer::renderTimeline (track, tp, tempDir);
+        check (res.success, "Multi-block timeline render succeeds", res.errorMessage);
+        if (res.success)
+        {
+            check (res.buffer.getNumSamples() == totalSamples,
+                   "Timeline output is 1:1 sample-aligned with source track",
+                   "got=" + juce::String (res.buffer.getNumSamples()) + " expected=" + juce::String (totalSamples));
+
+            const float peak = res.buffer.getMagnitude (0, totalSamples);
+            check (peak <= 0.892f && peak > 0.05f,
+                   "Timeline peak stays <= -1.0 dBTP",
+                   "peak=" + juce::String (peak));
+
+            // Swell 1 should have strong energy just before 2.0s (1.5s..2.0s) and silence at 0.0s..0.5s
+            const float rmsLead1 = computeRms (res.buffer, static_cast<int> (sampleRate * 1.5), static_cast<int> (sampleRate * 0.5));
+            const float rmsEarlySilence = computeRms (res.buffer, 0, static_cast<int> (sampleRate * 0.5));
+            const float rmsLead2 = computeRms (res.buffer, static_cast<int> (sampleRate * 4.0), static_cast<int> (sampleRate * 0.5));
+
+            check (rmsLead1 > 0.05f && rmsLead1 > rmsEarlySilence * 5.0f,
+                   "Block 1 swell builds right before 2.0s onset",
+                   "lead1=" + juce::String (rmsLead1) + " silence=" + juce::String (rmsEarlySilence));
+            check (rmsLead2 > 0.05f,
+                   "Block 2 swell builds right before 4.5s onset",
+                   "lead2=" + juce::String (rmsLead2));
+        }
+    }
+
+    // Test 12: Empty blocks in timeline mode returns actionable error
+    {
+        RenderParams tp;
+        tp.sampleRate = sampleRate;
+        tp.bpm = 120.0;
+        tp.timelineMode = true;
+        tp.blocks.clear();
+
+        auto res = SwellRenderer::renderTimeline (dryBurst, tp, tempDir);
+        check (! res.success && res.errorMessage.isNotEmpty(),
+               "Timeline with 0 blocks returns actionable message",
+               res.errorMessage);
     }
 
     // Cleanup temp directory

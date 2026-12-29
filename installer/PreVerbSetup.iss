@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script for PreVerb v1.0.0 (Windows 64-bit)
 
 #define MyAppName "PreVerb"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "PreVerb"
 #define MyAppExeName "PreVerb.exe"
 

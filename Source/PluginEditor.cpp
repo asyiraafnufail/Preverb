@@ -22,6 +22,12 @@ namespace
             default: return 4;
         }
     }
+
+    bool isSupportedAudioExtension (const juce::String& filePath)
+    {
+        const auto ext = juce::File (filePath).getFileExtension().toLowerCase();
+        return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".ogg";
+    }
 }
 
 // =============================================================================
@@ -139,6 +145,15 @@ void WaveformView::clampPan() noexcept
     viewStart = juce::jlimit (0.0f, juce::jmax (0.0f, 1.0f - span), viewStart);
 }
 
+void WaveformView::setViewStart (float newStart)
+{
+    viewStart = newStart;
+    clampPan();
+    repaint();
+    if (onViewportChanged)
+        onViewportChanged();
+}
+
 void WaveformView::setZoom (float newZoom, float anchorNorm)
 {
     const float oldZoom = zoom;
@@ -155,6 +170,8 @@ void WaveformView::setZoom (float newZoom, float anchorNorm)
     viewStart = docAnchor - anchorFrac * newSpan;
     clampPan();
     repaint();
+    if (onViewportChanged)
+        onViewportChanged();
 }
 
 void WaveformView::zoomBy (float factor, float anchorNorm)
@@ -167,6 +184,8 @@ void WaveformView::resetZoom()
     zoom = 1.0f;
     viewStart = 0.0f;
     repaint();
+    if (onViewportChanged)
+        onViewportChanged();
 }
 
 juce::Rectangle<float> WaveformView::getInnerBounds() const noexcept
@@ -190,33 +209,114 @@ float WaveformView::xToNorm (float x, const juce::Rectangle<float>& inner) const
     return viewStart + frac * span;
 }
 
-WaveformView::DragMode WaveformView::hitTestHandle (const juce::Point<float>& pos,
-                                                    const juce::Rectangle<float>& inner) const noexcept
+bool WaveformView::hitTestBlockEdge (const juce::Point<float>& pos,
+                                     const juce::Rectangle<float>& inner,
+                                     int& outBlockIdx,
+                                     DragMode& outEdge) const
 {
-    if (viewMode != WaveformViewMode::Raw || ! processor.hasCachedDrySlice())
-        return DragMode::None;
+    if (viewMode == WaveformViewMode::Swell || ! processor.hasCachedDrySlice())
+        return false;
 
-    const float sx = normToX (processor.getTrimStartNorm(), inner);
-    const float ex = normToX (processor.getTrimEndNorm(), inner);
-    constexpr float hitHalfWidth = 8.0f;
+    const auto blocks = processor.getBlocks();
+    constexpr float hitHalfWidth = 7.0f;
+    float bestDist = hitHalfWidth + 1.0f;
+    int bestIdx = -1;
+    DragMode bestMode = DragMode::None;
 
-    const float ds = std::abs (pos.x - sx);
-    const float de = std::abs (pos.x - ex);
+    for (int i = 0; i < static_cast<int> (blocks.size()); ++i)
+    {
+        const float sx = normToX (blocks[static_cast<size_t> (i)].startNorm, inner);
+        const float ex = normToX (blocks[static_cast<size_t> (i)].endNorm, inner);
+        const float ds = std::abs (pos.x - sx);
+        const float de = std::abs (pos.x - ex);
+        if (ds <= hitHalfWidth && ds < bestDist)
+        {
+            bestDist = ds;
+            bestIdx = i;
+            bestMode = DragMode::ResizeStart;
+        }
+        if (de <= hitHalfWidth && de < bestDist)
+        {
+            bestDist = de;
+            bestIdx = i;
+            bestMode = DragMode::ResizeEnd;
+        }
+    }
 
-    if (ds <= hitHalfWidth && ds <= de)
-        return DragMode::TrimStart;
-    if (de <= hitHalfWidth)
-        return DragMode::TrimEnd;
+    if (bestIdx >= 0)
+    {
+        outBlockIdx = bestIdx;
+        outEdge = bestMode;
+        return true;
+    }
+    return false;
+}
 
-    return DragMode::None;
+int WaveformView::hitTestBlockBody (const juce::Point<float>& pos, const juce::Rectangle<float>& inner) const
+{
+    const auto blocks = processor.getBlocks();
+    const float n = xToNorm (pos.x, inner);
+    for (int i = static_cast<int> (blocks.size()) - 1; i >= 0; --i)
+    {
+        const auto& b = blocks[static_cast<size_t> (i)];
+        if (n >= b.startNorm && n <= b.endNorm)
+            return i;
+    }
+    return -1;
+}
+
+bool WaveformView::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+    {
+        if (isSupportedAudioExtension (f))
+            return true;
+    }
+    return false;
+}
+
+void WaveformView::fileDragEnter (const juce::StringArray&, int, int)
+{
+    fileDragHover = true;
+    repaint();
+}
+
+void WaveformView::fileDragExit (const juce::StringArray&)
+{
+    fileDragHover = false;
+    repaint();
+}
+
+void WaveformView::filesDropped (const juce::StringArray& files, int, int)
+{
+    fileDragHover = false;
+    for (const auto& f : files)
+    {
+        if (isSupportedAudioExtension (f))
+        {
+            if (processor.loadAudioFile (juce::File (f)))
+            {
+                viewMode = WaveformViewMode::Mix;
+                resetZoom();
+                if (onFileLoaded)
+                    onFileLoaded();
+            }
+            break;
+        }
+    }
+    repaint();
 }
 
 void WaveformView::mouseMove (const juce::MouseEvent& e)
 {
     const auto inner = getInnerBounds();
-    const auto hit = hitTestHandle (e.position, inner);
-    if (hit == DragMode::TrimStart || hit == DragMode::TrimEnd)
+    int hitIdx = -1;
+    DragMode hitEdge = DragMode::None;
+
+    if (hitTestBlockEdge (e.position, inner, hitIdx, hitEdge))
         setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    else if (viewMode != WaveformViewMode::Swell && processor.hasCachedDrySlice() && inner.contains (e.position))
+        setMouseCursor (juce::MouseCursor::CrosshairCursor);
     else if (zoom > 1.01f && inner.contains (e.position))
         setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     else
@@ -226,11 +326,58 @@ void WaveformView::mouseMove (const juce::MouseEvent& e)
 void WaveformView::mouseDown (const juce::MouseEvent& e)
 {
     const auto inner = getInnerBounds();
-    const auto hit = hitTestHandle (e.position, inner);
-    if (hit != DragMode::None)
+
+    // Right-click on a block deletes it (undoable).
+    if (e.mods.isRightButtonDown())
     {
-        dragMode = hit;
+        if (viewMode != WaveformViewMode::Swell && processor.hasCachedDrySlice())
+        {
+            const int bodyIdx = hitTestBlockBody (e.position, inner);
+            if (bodyIdx >= 0)
+            {
+                processor.removeBlock (bodyIdx);
+                if (onBlocksChanged)
+                    onBlocksChanged();
+                repaint();
+            }
+        }
+        return;
+    }
+
+    // Middle-click or Alt+Left drags pan when zoomed in.
+    if ((e.mods.isMiddleButtonDown() || e.mods.isAltDown()) && zoom > 1.01f)
+    {
+        dragMode = DragMode::Pan;
+        panDragStartViewStart = viewStart;
+        panDragStartX = e.position.x;
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
+
+    // 1. Check block edge resize handle.
+    int hitIdx = -1;
+    DragMode hitEdge = DragMode::None;
+    if (hitTestBlockEdge (e.position, inner, hitIdx, hitEdge))
+    {
+        dragMode = hitEdge;
+        activeDragBlockIdx = hitIdx;
+        processor.setSelectedBlockIndex (hitIdx);
         setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        repaint();
+        return;
+    }
+
+    // 2. Left-drag on waveform in MIX or RAW view draws a new block (or selects existing block on click).
+    if (viewMode != WaveformViewMode::Swell && processor.hasCachedDrySlice() && inner.contains (e.position))
+    {
+        const int bodyIdx = hitTestBlockBody (e.position, inner);
+        if (bodyIdx >= 0)
+            processor.setSelectedBlockIndex (bodyIdx);
+
+        dragMode = DragMode::DrawNewBlock;
+        drawAnchorNorm = juce::jlimit (0.0f, 1.0f, xToNorm (e.position.x, inner));
+        drawCurrentNorm = drawAnchorNorm;
+        repaint();
         return;
     }
 
@@ -250,53 +397,86 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
 void WaveformView::mouseDrag (const juce::MouseEvent& e)
 {
     const auto inner = getInnerBounds();
-    if (dragMode == DragMode::TrimStart)
+
+    if (dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd)
     {
-        const float n = juce::jlimit (0.0f, 1.0f, xToNorm (e.position.x, inner));
-        const float endN = processor.getTrimEndNorm();
-        processor.setTrimRange (juce::jmin (n, endN - PreVerbAudioProcessor::kMinTrimSpan), endN, false);
-        repaint();
+        const auto blocks = processor.getBlocks();
+        if (activeDragBlockIdx >= 0 && activeDragBlockIdx < static_cast<int> (blocks.size()))
+        {
+            const float n = juce::jlimit (0.0f, 1.0f, xToNorm (e.position.x, inner));
+            auto b = blocks[static_cast<size_t> (activeDragBlockIdx)];
+            if (dragMode == DragMode::ResizeStart)
+                b.startNorm = juce::jmin (n, b.endNorm - PreVerbAudioProcessor::kMinBlockSpan);
+            else
+                b.endNorm = juce::jmax (n, b.startNorm + PreVerbAudioProcessor::kMinBlockSpan);
+
+            processor.updateBlock (activeDragBlockIdx, b.startNorm, b.endNorm, false);
+            repaint();
+        }
     }
-    else if (dragMode == DragMode::TrimEnd)
+    else if (dragMode == DragMode::DrawNewBlock)
     {
-        const float n = juce::jlimit (0.0f, 1.0f, xToNorm (e.position.x, inner));
-        const float startN = processor.getTrimStartNorm();
-        processor.setTrimRange (startN, juce::jmax (n, startN + PreVerbAudioProcessor::kMinTrimSpan), false);
+        drawCurrentNorm = juce::jlimit (0.0f, 1.0f, xToNorm (e.position.x, inner));
         repaint();
     }
     else if (dragMode == DragMode::Pan && inner.getWidth() > 0.0f)
     {
         const float dx = e.position.x - panDragStartX;
         const float span = 1.0f / zoom;
-        viewStart = panDragStartViewStart - (dx / inner.getWidth()) * span;
-        clampPan();
-        repaint();
+        setViewStart (panDragStartViewStart - (dx / inner.getWidth()) * span);
     }
 }
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
-    if (dragMode == DragMode::TrimStart || dragMode == DragMode::TrimEnd)
+    if (dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd)
     {
-        // Trigger background reverse-swell re-render once trim drag finishes.
-        processor.setTrimRange (processor.getTrimStartNorm(), processor.getTrimEndNorm(), true);
+        const auto blocks = processor.getBlocks();
+        if (activeDragBlockIdx >= 0 && activeDragBlockIdx < static_cast<int> (blocks.size()))
+        {
+            const auto& b = blocks[static_cast<size_t> (activeDragBlockIdx)];
+            processor.updateBlock (activeDragBlockIdx, b.startNorm, b.endNorm, true);
+            if (onBlocksChanged)
+                onBlocksChanged();
+        }
     }
+    else if (dragMode == DragMode::DrawNewBlock)
+    {
+        const float span = std::abs (drawCurrentNorm - drawAnchorNorm);
+        if (span >= PreVerbAudioProcessor::kMinBlockSpan)
+        {
+            processor.addBlock (drawAnchorNorm, drawCurrentNorm);
+            if (onBlocksChanged)
+                onBlocksChanged();
+        }
+    }
+
     dragMode = DragMode::None;
+    activeDragBlockIdx = -1;
+    repaint();
 }
 
 void WaveformView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto inner = getInnerBounds();
-    const auto hit = hitTestHandle (e.position, inner);
-    if (hit == DragMode::TrimStart)
+    int hitIdx = -1;
+    DragMode hitEdge = DragMode::None;
+    if (hitTestBlockEdge (e.position, inner, hitIdx, hitEdge))
     {
-        processor.setTrimRange (0.0f, processor.getTrimEndNorm(), true);
-        repaint();
-    }
-    else if (hit == DragMode::TrimEnd)
-    {
-        processor.setTrimRange (processor.getTrimStartNorm(), 1.0f, true);
-        repaint();
+        if (! processor.isTimelineMode() && hitIdx == 0)
+        {
+            const auto blocks = processor.getBlocks();
+            if (! blocks.empty())
+            {
+                auto b = blocks[0];
+                if (hitEdge == DragMode::ResizeStart) b.startNorm = 0.0f;
+                if (hitEdge == DragMode::ResizeEnd)   b.endNorm = 1.0f;
+                processor.updateBlock (0, b.startNorm, b.endNorm, true);
+                if (onBlocksChanged)
+                    onBlocksChanged();
+                repaint();
+            }
+        }
     }
 }
 
@@ -309,9 +489,7 @@ void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
         {
             const float delta = (std::abs (wheel.deltaX) > 0.0f) ? -wheel.deltaX : -wheel.deltaY;
             const float span = 1.0f / zoom;
-            viewStart += delta * span * 0.35f;
-            clampPan();
-            repaint();
+            setViewStart (viewStart + delta * span * 0.35f);
         }
         return;
     }
@@ -386,8 +564,8 @@ void WaveformView::paint (juce::Graphics& g)
     const auto panel = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (PreVerbTheme::bgPanel);
     g.fillRoundedRectangle (panel, 4.0f);
-    g.setColour (PreVerbTheme::borderSubtle);
-    g.drawRoundedRectangle (panel, 4.0f, 1.0f);
+    g.setColour (fileDragHover ? PreVerbTheme::accentSignal : PreVerbTheme::borderSubtle);
+    g.drawRoundedRectangle (panel, 4.0f, fileDragHover ? 2.0f : 1.0f);
 
     const auto inner = getInnerBounds();
     const float midY = inner.getCentreY();
@@ -398,8 +576,8 @@ void WaveformView::paint (juce::Graphics& g)
 
     const auto st = processor.getPluginState();
 
-    // Vertical beat-subdivision grid markers mapped through zoom/pan viewport (Swell view).
-    if (viewMode == WaveformViewMode::Swell)
+    // Vertical beat-subdivision grid markers (single-clip SWELL view).
+    if (viewMode == WaveformViewMode::Swell && ! processor.isTimelineMode())
     {
         const int subdivs = subdivisionsForLengthIndex (processor.getActiveLengthIndex());
         g.setColour (PreVerbTheme::borderSubtle);
@@ -412,14 +590,32 @@ void WaveformView::paint (juce::Graphics& g)
         }
     }
 
-    if (st == PluginState::Idle && viewMode == WaveformViewMode::Swell)
+    // 1. Live Long Recording view.
+    if (st == PluginState::Recording)
     {
-        g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
-        g.setColour (PreVerbTheme::textMuted);
-        g.drawText ("CLICK ARM AND PLAY VOCAL TO CAPTURE", inner, juce::Justification::centred, false);
+        const float peak = juce::jlimit (0.0f, 1.0f, processor.getLiveInputPeak());
+        const auto meterRect = inner.withSizeKeepingCentre (inner.getWidth() * 0.7f, 8.0f).translated (0.0f, -10.0f);
+
+        g.setColour (PreVerbTheme::bgBase);
+        g.fillRoundedRectangle (meterRect, 2.0f);
+        g.setColour (PreVerbTheme::borderControl);
+        g.drawRoundedRectangle (meterRect, 2.0f, 1.0f);
+
+        if (peak > 0.001f)
+        {
+            const float normDb = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (peak, -60.0f) + 60.0f) / 60.0f);
+            g.setColour (PreVerbTheme::accentSignal);
+            g.fillRoundedRectangle (meterRect.withWidth (meterRect.getWidth() * normDb), 2.0f);
+        }
+
+        g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.04f));
+        g.setColour (PreVerbTheme::textPrimary);
+        const auto recText = "RECORDING AUDIO... " + juce::String (processor.getLongRecordSeconds(), 1) + " s (CLICK REC TO STOP)";
+        g.drawText (recText, inner.translated (0.0f, 14.0f), juce::Justification::centred, false);
         return;
     }
 
+    // 2. Armed threshold view.
     if (st == PluginState::Armed)
     {
         const float peak = juce::jlimit (0.0f, 1.0f, processor.getLiveInputPeak());
@@ -446,120 +642,307 @@ void WaveformView::paint (juce::Graphics& g)
         g.setFont (lookAndFeel.getMediumFont (10.0f).withExtraKerningFactor (0.04f));
         g.setColour (PreVerbTheme::textMuted);
         const auto threshText = "LISTENING FOR VOCAL (" + juce::String (static_cast<int> (std::llround (threshDb))) + " dBFS THRESHOLD)";
-        g.drawText (threshText,
-                    inner.translated (0.0f, 14.0f),
-                    juce::Justification::centred,
-                    false);
+        g.drawText (threshText, inner.translated (0.0f, 14.0f), juce::Justification::centred, false);
         return;
     }
 
-    if (viewMode == WaveformViewMode::Raw && processor.hasCachedDrySlice())
+    // 3. Empty state (no source audio loaded yet).
+    if (! processor.hasCachedDrySlice())
+    {
+        if (st == PluginState::Error)
+        {
+            g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.02f));
+            g.setColour (PreVerbTheme::stateDanger);
+            const auto msg = processor.getErrorMessage();
+            g.drawFittedText (msg.isNotEmpty() ? msg : "CAPTURE FAILED. PLEASE RETRY.",
+                              inner.toNearestInt().reduced (12, 0),
+                              juce::Justification::centred,
+                              3);
+        }
+        else
+        {
+            g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
+            g.setColour (PreVerbTheme::textMuted);
+            g.drawText ("DROP WAV/MP3 FILE HERE, CLICK REC FOR LONG AUDIO, OR ARM TO AUTO-CAPTURE",
+                        inner,
+                        juce::Justification::centred,
+                        false);
+        }
+        return;
+    }
+
+    // 4. Waveform Rendering (MIX, SWELL, or RAW).
     {
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (inner.toNearestInt());
 
-        drawWaveSilhouette (g, inner, processor.getRawWaveformPeaks(), PreVerbTheme::textPrimary);
+        const auto blocks = processor.getBlocks();
+        const int selIdx = processor.getSelectedBlockIndex();
+        const bool isTimeline = processor.isTimelineMode();
 
-        g.setColour (PreVerbTheme::bgBase.withAlpha (0.45f));
-        g.drawHorizontalLine (static_cast<int> (std::llround (midY)), inner.getX(), inner.getRight());
-
-        // Dim trimmed-out regions outside [trimStart, trimEnd].
-        const float sx = normToX (processor.getTrimStartNorm(), inner);
-        const float ex = normToX (processor.getTrimEndNorm(), inner);
-
-        g.setColour (PreVerbTheme::bgBase.withAlpha (0.68f));
-        if (sx > inner.getX())
-            g.fillRect (inner.getX(), inner.getY(), juce::jmin (inner.getRight(), sx) - inner.getX(), inner.getHeight());
-        if (ex < inner.getRight())
-            g.fillRect (juce::jmax (inner.getX(), ex), inner.getY(), inner.getRight() - juce::jmax (inner.getX(), ex), inner.getHeight());
-
-        // Draw Start (S) and End (E) trim handles.
-        auto drawHandle = [&] (float x, const juce::String& tag, bool alignLeft)
+        if (viewMode == WaveformViewMode::Swell)
         {
-            if (x < inner.getX() - 2.0f || x > inner.getRight() + 2.0f)
-                return;
-
-            g.setColour (PreVerbTheme::accentSignal);
-            g.fillRect (x - 1.0f, inner.getY(), 2.0f, inner.getHeight());
-
-            const float tabW = 14.0f;
-            const float tabH = 16.0f;
-            const float tabX = alignLeft ? x : (x - tabW);
-            const juce::Rectangle<float> tab (tabX, inner.getY(), tabW, tabH);
-            g.fillRoundedRectangle (tab, 2.0f);
-
-            g.setFont (lookAndFeel.getSemiBoldFont (10.0f));
-            g.setColour (PreVerbTheme::bgBase);
-            g.drawText (tag, tab, juce::Justification::centred, false);
-        };
-
-        drawHandle (sx, "S", true);
-        drawHandle (ex, "E", false);
-    }
-    else if (st == PluginState::Processing)
-    {
-        g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.04f));
-        g.setColour (PreVerbTheme::textPrimary);
-        g.drawText ("RENDERING REVERSE SWELL...", inner, juce::Justification::centred, false);
-    }
-    else if (st == PluginState::Ready)
-    {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (inner.toNearestInt());
-
-        drawWaveSilhouette (g, inner, processor.getWaveformPeaks(), PreVerbTheme::accentSignal);
-
-        g.setColour (PreVerbTheme::bgBase.withAlpha (0.45f));
-        g.drawHorizontalLine (static_cast<int> (std::llround (midY)), inner.getX(), inner.getRight());
-    }
-    else if (st == PluginState::Error)
-    {
-        g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.02f));
-        g.setColour (PreVerbTheme::stateDanger);
-        const auto msg = processor.getErrorMessage();
-        g.drawFittedText (msg.isNotEmpty() ? msg : "CAPTURE FAILED. PLEASE RE-ARM.",
-                          inner.toNearestInt().reduced (12, 0),
-                          juce::Justification::centred,
-                          3);
-    }
-    else
-    {
-        g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
-        g.setColour (PreVerbTheme::textMuted);
-        g.drawText ("CLICK ARM AND PLAY VOCAL TO CAPTURE", inner, juce::Justification::centred, false);
-    }
-
-    // Real-time playhead cursor during PLAY (in SWELL view) and RAW (in RAW view).
-    const float progress = processor.getPreviewProgressNorm();
-    const auto pMode = processor.getActivePreviewMode();
-    const bool showPlayhead = (progress >= 0.0f)
-                              && ((viewMode == WaveformViewMode::Swell && pMode == PreviewMode::Swell)
-                                  || (viewMode == WaveformViewMode::Raw && pMode == PreviewMode::Raw));
-    if (showPlayhead)
-    {
-        const float px = normToX (progress, inner);
-        if (px >= inner.getX() && px <= inner.getRight())
+            if (st == PluginState::Processing)
+            {
+                g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.04f));
+                g.setColour (PreVerbTheme::textPrimary);
+                g.drawText ("RENDERING REVERSE SWELL...", inner, juce::Justification::centred, false);
+            }
+            else if (processor.hasRenderedSwell())
+            {
+                drawWaveSilhouette (g, inner, processor.getWaveformPeaks(), PreVerbTheme::accentSignal);
+                g.setColour (PreVerbTheme::bgBase.withAlpha (0.45f));
+                g.drawHorizontalLine (static_cast<int> (std::llround (midY)), inner.getX(), inner.getRight());
+            }
+            else
+            {
+                g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
+                g.setColour (PreVerbTheme::textMuted);
+                g.drawText ("SWITCH TO MIX AND DRAG ON WAVEFORM TO DRAW A PRE-VERB BLOCK", inner, juce::Justification::centred, false);
+            }
+        }
+        else
         {
-            g.setColour (PreVerbTheme::textPrimary);
-            g.fillRect (px - 0.75f, inner.getY(), 1.5f, inner.getHeight());
+            // Draw base dry vocal waveform.
+            const auto rawPeaks = processor.getRawWaveformPeaks();
+            const juce::Colour dryCol = (viewMode == WaveformViewMode::Mix)
+                                            ? PreVerbTheme::textMuted.withAlpha (0.72f)
+                                            : PreVerbTheme::textPrimary;
+            drawWaveSilhouette (g, inner, rawPeaks, dryCol);
+
+            // In MIX mode, overlay the ACTUAL RENDERED REVERSE-REVERB SWELL PREVIEW in vivid orange!
+            if (viewMode == WaveformViewMode::Mix && processor.hasRenderedSwell() && isTimeline)
+            {
+                drawWaveSilhouette (g, inner, processor.getWaveformPeaks(), PreVerbTheme::accentSignal.withAlpha (0.90f));
+            }
+            else if (viewMode == WaveformViewMode::Mix && processor.hasRenderedSwell() && ! isTimeline)
+            {
+                // Single-clip mode: show rendered swell clearly in orange on top.
+                drawWaveSilhouette (g, inner, processor.getWaveformPeaks(), PreVerbTheme::accentSignal.withAlpha (0.85f));
+            }
+
+            g.setColour (PreVerbTheme::bgBase.withAlpha (0.45f));
+            g.drawHorizontalLine (static_cast<int> (std::llround (midY)), inner.getX(), inner.getRight());
+
+            // Draw all selected vocal blocks [S, E].
+            for (int i = 0; i < static_cast<int> (blocks.size()); ++i)
+            {
+                const auto& b = blocks[static_cast<size_t> (i)];
+                const float sx = normToX (b.startNorm, inner);
+                const float ex = normToX (b.endNorm, inner);
+                if (ex < inner.getX() || sx > inner.getRight())
+                    continue;
+
+                const float clampedL = juce::jmax (inner.getX(), sx);
+                const float clampedR = juce::jmin (inner.getRight(), ex);
+                const juce::Rectangle<float> blockRect (clampedL, inner.getY(), juce::jmax (1.0f, clampedR - clampedL), inner.getHeight());
+                const bool isSel = (i == selIdx);
+
+                // Subtle highlight fill over the selected vocal block.
+                g.setColour (PreVerbTheme::textPrimary.withAlpha (isSel ? 0.14f : 0.08f));
+                g.fillRect (blockRect);
+
+                // Top bar marking active block span.
+                g.setColour (isSel ? PreVerbTheme::textPrimary : PreVerbTheme::borderControl);
+                g.fillRect (clampedL, inner.getY(), juce::jmax (1.0f, clampedR - clampedL), 2.5f);
+
+                auto drawEdge = [&] (float x, const juce::String& tag, bool alignLeft)
+                {
+                    if (x < inner.getX() - 2.0f || x > inner.getRight() + 2.0f)
+                        return;
+                    g.setColour (PreVerbTheme::accentSignal);
+                    g.fillRect (x - 1.0f, inner.getY(), 2.0f, inner.getHeight());
+
+                    const float tabW = 14.0f;
+                    const float tabH = 15.0f;
+                    const float tabX = alignLeft ? x : (x - tabW);
+                    const juce::Rectangle<float> tab (tabX, inner.getY(), tabW, tabH);
+                    g.fillRoundedRectangle (tab, 2.0f);
+                    g.setFont (lookAndFeel.getSemiBoldFont (9.5f));
+                    g.setColour (PreVerbTheme::bgBase);
+                    g.drawText (tag, tab, juce::Justification::centred, false);
+                };
+
+                drawEdge (sx, "S", true);
+                drawEdge (ex, "E", false);
+            }
+
+            // Live block currently being drawn by user.
+            if (dragMode == DragMode::DrawNewBlock)
+            {
+                const float n0 = juce::jmin (drawAnchorNorm, drawCurrentNorm);
+                const float n1 = juce::jmax (drawAnchorNorm, drawCurrentNorm);
+                const float x0 = normToX (n0, inner);
+                const float x1 = normToX (n1, inner);
+                const juce::Rectangle<float> draftRect (x0, inner.getY(), juce::jmax (2.0f, x1 - x0), inner.getHeight());
+                g.setColour (PreVerbTheme::accentSignal.withAlpha (0.20f));
+                g.fillRect (draftRect);
+                g.setColour (PreVerbTheme::accentSignal);
+                g.drawRect (draftRect, 1.5f);
+            }
+
+            // Helpful inline prompt when long track is loaded but no blocks drawn yet.
+            if (isTimeline && blocks.empty() && dragMode != DragMode::DrawNewBlock)
+            {
+                const auto badge = inner.withSizeKeepingCentre (330.0f, 24.0f);
+                g.setColour (PreVerbTheme::bgBase.withAlpha (0.85f));
+                g.fillRoundedRectangle (badge, 3.0f);
+                g.setColour (PreVerbTheme::borderControl);
+                g.drawRoundedRectangle (badge, 3.0f, 1.0f);
+                g.setFont (lookAndFeel.getSemiBoldFont (10.5f).withExtraKerningFactor (0.04f));
+                g.setColour (PreVerbTheme::textPrimary);
+                g.drawText ("CLICK AND DRAG ON WAVEFORM TO DRAW A PRE-VERB BLOCK", badge, juce::Justification::centred, false);
+            }
+
+            // Non-blocking processing banner while re-rendering in background.
+            if (st == PluginState::Processing)
+            {
+                const auto badge = juce::Rectangle<float> (inner.getRight() - 148.0f, inner.getBottom() - 24.0f, 144.0f, 20.0f);
+                g.setColour (PreVerbTheme::bgBase.withAlpha (0.90f));
+                g.fillRoundedRectangle (badge, 3.0f);
+                g.setColour (PreVerbTheme::accentSignal);
+                g.drawRoundedRectangle (badge, 3.0f, 1.0f);
+                g.setFont (lookAndFeel.getSemiBoldFont (10.0f));
+                g.setColour (PreVerbTheme::textPrimary);
+                g.drawText ("RENDERING SWELL...", badge, juce::Justification::centred, false);
+            }
+
+            if (st == PluginState::Error)
+            {
+                const auto msg = processor.getErrorMessage();
+                if (msg.isNotEmpty())
+                {
+                    const auto badge = inner.withSizeKeepingCentre (juce::jmin (inner.getWidth() - 16.0f, 440.0f), 24.0f);
+                    g.setColour (PreVerbTheme::bgBase.withAlpha (0.92f));
+                    g.fillRoundedRectangle (badge, 3.0f);
+                    g.setColour (PreVerbTheme::stateDanger);
+                    g.drawRoundedRectangle (badge, 3.0f, 1.0f);
+                    g.setFont (lookAndFeel.getSemiBoldFont (10.5f));
+                    g.drawText (msg, badge, juce::Justification::centred, false);
+                }
+            }
+        }
+
+        // Real-time playhead cursor.
+        const float progress = processor.getPreviewProgressNorm();
+        const auto pMode = processor.getActivePreviewMode();
+        if (progress >= 0.0f && pMode != PreviewMode::None)
+        {
+            const float px = normToX (progress, inner);
+            if (px >= inner.getX() && px <= inner.getRight())
+            {
+                g.setColour (PreVerbTheme::textPrimary);
+                g.fillRect (px - 0.75f, inner.getY(), 1.5f, inner.getHeight());
+            }
         }
     }
 
-    // Subtle horizontal viewport scrollbar indicator when zoomed in (> 1.0x).
-    if (zoom > 1.01f)
+    // File drop hover overlay.
+    if (fileDragHover)
     {
-        const auto track = juce::Rectangle<float> (inner.getX(), getHeight() - 5.0f, inner.getWidth(), 3.0f);
-        g.setColour (PreVerbTheme::borderSubtle);
-        g.fillRect (track);
-
-        const float span = 1.0f / zoom;
-        const auto thumb = juce::Rectangle<float> (track.getX() + viewStart * track.getWidth(),
-                                                   track.getY(),
-                                                   span * track.getWidth(),
-                                                   track.getHeight());
-        g.setColour (PreVerbTheme::borderControl);
-        g.fillRect (thumb);
+        g.setColour (PreVerbTheme::bgBase.withAlpha (0.78f));
+        g.fillRoundedRectangle (panel, 4.0f);
+        g.setFont (lookAndFeel.getSemiBoldFont (13.0f).withExtraKerningFactor (0.06f));
+        g.setColour (PreVerbTheme::accentSignal);
+        g.drawText ("DROP AUDIO FILE TO LOAD TIMELINE", panel, juce::Justification::centred, false);
     }
+}
+
+// =============================================================================
+MinimapView::MinimapView (PreVerbAudioProcessor& proc, WaveformView& mainWave)
+    : processor (proc),
+      mainWaveform (mainWave)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void MinimapView::scrubToX (float x)
+{
+    const auto inner = getLocalBounds().reduced (4, 3).toFloat();
+    if (inner.getWidth() <= 0.0f)
+        return;
+
+    const float zoom = mainWaveform.getZoom();
+    const float span = 1.0f / zoom;
+    const float clickNorm = juce::jlimit (0.0f, 1.0f, (x - inner.getX()) / inner.getWidth());
+    mainWaveform.setViewStart (clickNorm - span * 0.5f);
+    repaint();
+}
+
+void MinimapView::mouseDown (const juce::MouseEvent& e)
+{
+    scrubToX (e.position.x);
+}
+
+void MinimapView::mouseDrag (const juce::MouseEvent& e)
+{
+    scrubToX (e.position.x);
+}
+
+void MinimapView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto inner = getLocalBounds().reduced (4, 3).toFloat();
+    if (std::abs (wheel.deltaY) > 0.0f)
+    {
+        const float anchor = juce::jlimit (0.0f, 1.0f, (e.position.x - inner.getX()) / juce::jmax (1.0f, inner.getWidth()));
+        mainWaveform.zoomBy ((wheel.deltaY > 0.0f) ? 1.25f : 0.8f, anchor);
+        repaint();
+    }
+}
+
+void MinimapView::paint (juce::Graphics& g)
+{
+    const auto panel = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (PreVerbTheme::bgPanel);
+    g.fillRoundedRectangle (panel, 3.0f);
+    g.setColour (PreVerbTheme::borderSubtle);
+    g.drawRoundedRectangle (panel, 3.0f, 1.0f);
+
+    const auto inner = getLocalBounds().reduced (4, 3).toFloat();
+    const float midY = inner.getCentreY();
+    const float halfH = inner.getHeight() * 0.42f;
+
+    if (processor.hasCachedDrySlice())
+    {
+        const auto peaks = processor.getRawWaveformPeaks();
+        const int cols = juce::jmax (1, static_cast<int> (inner.getWidth()));
+        const int n = static_cast<int> (peaks.size());
+
+        g.setColour (PreVerbTheme::textMuted.withAlpha (0.55f));
+        for (int c = 0; c < cols; ++c)
+        {
+            const int i0 = (c * n) / cols;
+            const int i1 = juce::jmax (i0, ((c + 1) * n) / cols - 1);
+            float m = 0.0f;
+            for (int i = i0; i <= i1 && i < n; ++i)
+                m = juce::jmax (m, peaks[static_cast<size_t> (i)]);
+            const float x = inner.getX() + static_cast<float> (c);
+            const float h = juce::jmax (1.0f, m * halfH);
+            g.drawVerticalLine (static_cast<int> (x), midY - h, midY + h);
+        }
+
+        // Draw orange markers for every block on the minimap.
+        const auto blocks = processor.getBlocks();
+        g.setColour (PreVerbTheme::accentSignal.withAlpha (0.45f));
+        for (const auto& b : blocks)
+        {
+            const float bx = inner.getX() + b.startNorm * inner.getWidth();
+            const float bw = juce::jmax (2.0f, (b.endNorm - b.startNorm) * inner.getWidth());
+            g.fillRect (bx, inner.getY(), bw, inner.getHeight());
+        }
+    }
+
+    // Draw visible viewport rectangle.
+    const float zoom = mainWaveform.getZoom();
+    const float span = 1.0f / zoom;
+    const float vx = inner.getX() + mainWaveform.getViewStart() * inner.getWidth();
+    const float vw = juce::jmax (12.0f, span * inner.getWidth());
+    const juce::Rectangle<float> viewRect (vx, inner.getY(), juce::jmin (vw, inner.getRight() - vx), inner.getHeight());
+
+    g.setColour (PreVerbTheme::textPrimary.withAlpha (0.10f));
+    g.fillRoundedRectangle (viewRect, 2.0f);
+    g.setColour (PreVerbTheme::borderControl);
+    g.drawRoundedRectangle (viewRect, 2.0f, 1.0f);
 }
 
 // =============================================================================
@@ -567,86 +950,182 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     : AudioProcessorEditor (&p),
       processor (p),
       waveformView (p, lookAndFeel),
+      minimapView (p, waveformView),
       dragWavButton (p)
 {
     setLookAndFeel (&lookAndFeel);
     setResizable (false, false);
+    setWantsKeyboardFocus (true);
+
+    waveformView.onViewportChanged = [this]
+    {
+        updateControlStates();
+        repaint (toolbarBounds);
+        minimapView.repaint();
+    };
+    waveformView.onBlocksChanged = [this]
+    {
+        updateControlStates();
+        repaint (topBarBounds);
+        repaint (toolbarBounds);
+        minimapView.repaint();
+    };
+    waveformView.onFileLoaded = [this]
+    {
+        updateControlStates();
+        repaint (topBarBounds);
+        repaint (toolbarBounds);
+        minimapView.repaint();
+    };
 
     // Waveform toolbar controls (flat 28px height)
-    viewSwellButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
-    viewSwellButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::stateReady);
-    viewSwellButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
-    viewSwellButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
-    viewSwellButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    viewSwellButton.setTooltip ("EN: Show rendered reverse reverb swell waveform.\nID: Tampilkan bentuk gelombang efek reverse reverb swell.");
+    auto setupToggleBtn = [this] (juce::TextButton& b, const juce::String& tip, juce::Colour onCol)
+    {
+        b.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
+        b.setColour (juce::TextButton::buttonOnColourId, onCol);
+        b.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
+        b.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
+        b.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        b.setTooltip (tip);
+        addAndMakeVisible (b);
+    };
+
+    setupToggleBtn (viewMixButton,
+                    "EN: Timeline view: draw blocks on dry audio and preview orange swells inline.\nID: Tampilan timeline: blok langsung di audio asli dan lihat preview efek oranye.",
+                    PreVerbTheme::stateReady);
+    viewMixButton.onClick = [this]
+    {
+        waveformView.setViewMode (WaveformViewMode::Mix);
+        updateControlStates();
+        repaint (toolbarBounds);
+    };
+
+    setupToggleBtn (viewSwellButton,
+                    "EN: Show rendered reverse reverb swell stem only.\nID: Tampilkan bentuk gelombang hasil efek reverse reverb saja.",
+                    PreVerbTheme::stateReady);
     viewSwellButton.onClick = [this]
     {
         waveformView.setViewMode (WaveformViewMode::Swell);
         updateControlStates();
         repaint (toolbarBounds);
     };
-    addAndMakeVisible (viewSwellButton);
 
-    viewRawButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
-    viewRawButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::stateReady);
-    viewRawButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
-    viewRawButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
-    viewRawButton.setTooltip ("EN: Show raw dry capture with draggable S/E trim handles.\nID: Tampilkan rekaman mentah dengan handle trim S/E yang bisa digeser.");
+    setupToggleBtn (viewRawButton,
+                    "EN: Show raw dry audio with editable S/E blocks.\nID: Tampilkan audio mentah dengan blok S/E yang bisa diedit.",
+                    PreVerbTheme::stateReady);
     viewRawButton.onClick = [this]
     {
         waveformView.setViewMode (WaveformViewMode::Raw);
         updateControlStates();
         repaint (toolbarBounds);
     };
-    addAndMakeVisible (viewRawButton);
+
+    setupToggleBtn (undoButton,
+                    "EN: Undo last block edit (Ctrl+Z).\nID: Batalkan perubahan blok terakhir (Ctrl+Z).",
+                    PreVerbTheme::bgPanel);
+    undoButton.onClick = [this]
+    {
+        processor.undoBlocks();
+        updateControlStates();
+        waveformView.repaint();
+        minimapView.repaint();
+        repaint (toolbarBounds);
+    };
+
+    setupToggleBtn (redoButton,
+                    "EN: Redo block edit (Ctrl+Y).\nID: Ulangi perubahan blok (Ctrl+Y).",
+                    PreVerbTheme::bgPanel);
+    redoButton.onClick = [this]
+    {
+        processor.redoBlocks();
+        updateControlStates();
+        waveformView.repaint();
+        minimapView.repaint();
+        repaint (toolbarBounds);
+    };
+
+    setupToggleBtn (clearButton,
+                    "EN: Clear all drawn pre-verb blocks.\nID: Hapus semua blok pre-verb yang sudah digambar.",
+                    PreVerbTheme::bgPanel);
+    clearButton.onClick = [this]
+    {
+        processor.clearBlocks();
+        updateControlStates();
+        waveformView.repaint();
+        minimapView.repaint();
+        repaint (topBarBounds);
+        repaint (toolbarBounds);
+    };
+
+    setupToggleBtn (loopButton,
+                    "EN: Loop preview playback continuously.\nID: Ulang terus pemutaran preview (loop).",
+                    PreVerbTheme::accentSignal);
+    loopButton.onClick = [this]
+    {
+        processor.setLoopEnabled (! processor.isLoopEnabled());
+        updateControlStates();
+    };
 
     zoomOutButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     zoomOutButton.setTooltip ("EN: Zoom out waveform view.\nID: Perkecil tampilan waveform.");
-    zoomOutButton.onClick = [this]
-    {
-        waveformView.zoomBy (0.75f, 0.5f);
-        updateControlStates();
-        repaint (toolbarBounds);
-    };
+    zoomOutButton.onClick = [this] { waveformView.zoomBy (0.75f, 0.5f); };
     addAndMakeVisible (zoomOutButton);
 
     zoomInButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    zoomInButton.setTooltip ("EN: Zoom in waveform view (or use mouse wheel).\nID: Perbesar tampilan waveform (atau gunakan scroll mouse).");
-    zoomInButton.onClick = [this]
-    {
-        waveformView.zoomBy (1.35f, 0.5f);
-        updateControlStates();
-        repaint (toolbarBounds);
-    };
+    zoomInButton.setTooltip ("EN: Zoom in waveform view (1.0x-32.0x, or scroll mouse wheel).\nID: Perbesar tampilan waveform (1.0x-32.0x, atau scroll mouse).");
+    zoomInButton.onClick = [this] { waveformView.zoomBy (1.35f, 0.5f); };
     addAndMakeVisible (zoomInButton);
 
     zoomResetButton.setTooltip ("EN: Reset waveform zoom and pan to 1.0x.\nID: Kembalikan zoom dan posisi waveform ke 1.0x.");
-    zoomResetButton.onClick = [this]
-    {
-        waveformView.resetZoom();
-        updateControlStates();
-        repaint (toolbarBounds);
-    };
+    zoomResetButton.onClick = [this] { waveformView.resetZoom(); };
     addAndMakeVisible (zoomResetButton);
 
-    waveformView.setTooltip ("EN: Scroll to zoom (1.0x-16.0x). Drag to pan when zoomed. In RAW view, drag S/E handles to trim (double-click to reset).\nID: Scroll untuk zoom (1.0x-16.0x). Geser untuk pan saat zoom. Di mode RAW, geser handle S/E untuk potong (klik ganda untuk reset).");
+    waveformView.setTooltip ("EN: Drop WAV/MP3/FLAC here. Left-drag to draw a block, drag S/E edges to resize, right-click block to delete, scroll to zoom.\nID: Seret file WAV/MP3/FLAC ke sini. Klik-geser untuk nge-blok, geser S/E untuk ubah ukuran, klik kanan blok untuk hapus, scroll untuk zoom.");
     addAndMakeVisible (waveformView);
 
-    // Control strip action buttons (all 44px tall, explicit tab order 1..5)
+    minimapView.setTooltip ("EN: Minimap navigator: click or drag to pan zoomed timeline, scroll to zoom.\nID: Peta navigasi: klik atau geser untuk pindah posisi timeline, scroll untuk zoom.");
+    addAndMakeVisible (minimapView);
+
+    // Control strip action buttons (all 44px tall, explicit tab order 1..6)
+    recButton.setClickingTogglesState (false);
+    recButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
+    recButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
+    recButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
+    recButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
+    recButton.setWantsKeyboardFocus (true);
+    recButton.setExplicitFocusOrder (1);
+    recButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    recButton.setTooltip ("EN: Record long vocal audio (up to 120s) to draw multiple pre-verb blocks.\nID: Rekam vokal panjang (hingga 120 detik) untuk nge-blok banyak efek sekaligus.");
+    recButton.onClick = [this]
+    {
+        processor.toggleLongRecord();
+        if (! processor.isLongRecording() && processor.hasCachedDrySlice())
+        {
+            waveformView.setViewMode (WaveformViewMode::Mix);
+            waveformView.resetZoom();
+        }
+        updateControlStates();
+        repaint();
+        waveformView.repaint();
+        minimapView.repaint();
+    };
+    addAndMakeVisible (recButton);
+
     armButton.setClickingTogglesState (false);
     armButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
     armButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
     armButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     armButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     armButton.setWantsKeyboardFocus (true);
-    armButton.setExplicitFocusOrder (1);
+    armButton.setExplicitFocusOrder (2);
     armButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    armButton.setTooltip ("EN: Arm auto-capture; starts recording when input crosses THRESH.\nID: Siagakan rekam otomatis; mulai merekam saat sinyal melewati batas THRESH.");
+    armButton.setTooltip ("EN: Arm short auto-capture when input crosses THRESH.\nID: Siagakan rekam otomatis pendek saat sinyal melewati THRESH.");
     armButton.onClick = [this]
     {
         processor.toggleArm();
         updateControlStates();
         repaint();
+        waveformView.repaint();
     };
     addAndMakeVisible (armButton);
 
@@ -654,14 +1133,15 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     nowButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
     nowButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     nowButton.setWantsKeyboardFocus (true);
-    nowButton.setExplicitFocusOrder (2);
+    nowButton.setExplicitFocusOrder (3);
     nowButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    nowButton.setTooltip ("EN: Capture immediately without waiting for threshold crossing.\nID: Rekam langsung sekarang tanpa menunggu sinyal melewati threshold.");
+    nowButton.setTooltip ("EN: Capture short slice immediately without waiting for threshold.\nID: Rekam potongan pendek langsung sekarang tanpa menunggu threshold.");
     nowButton.onClick = [this]
     {
         processor.triggerManualCaptureNow();
         updateControlStates();
         repaint();
+        waveformView.repaint();
     };
     addAndMakeVisible (nowButton);
 
@@ -671,11 +1151,16 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     playButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     playButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     playButton.setWantsKeyboardFocus (true);
-    playButton.setExplicitFocusOrder (3);
-    playButton.setTooltip ("EN: Audition the rendered reverse reverb swell.\nID: Dengarkan hasil efek reverse reverb swell.");
+    playButton.setExplicitFocusOrder (4);
+    playButton.setTooltip ("EN: Preview rendered swell (plays Dry+Swell mix in MIX view, or Swell solo in SWELL view).\nID: Dengarkan hasil efek (putar Dry+Efek di mode MIX, atau efek saja di mode SWELL).");
     playButton.onClick = [this]
     {
-        processor.triggerPreviewSwell();
+        float s = 0.0f, e = 1.0f;
+        computePreviewRange (s, e);
+        const auto mode = (waveformView.getViewMode() == WaveformViewMode::Mix && processor.isTimelineMode())
+                              ? PreviewMode::Mix
+                              : PreviewMode::Swell;
+        processor.triggerPreview (mode, s, e);
         updateControlStates();
     };
     addAndMakeVisible (playButton);
@@ -686,47 +1171,49 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     rawPlayButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     rawPlayButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     rawPlayButton.setWantsKeyboardFocus (true);
-    rawPlayButton.setExplicitFocusOrder (4);
-    rawPlayButton.setTooltip ("EN: Audition the trimmed dry recording without effects.\nID: Dengarkan potongan rekaman asli tanpa efek.");
+    rawPlayButton.setExplicitFocusOrder (5);
+    rawPlayButton.setTooltip ("EN: Audition raw dry audio without effects.\nID: Dengarkan rekaman mentah tanpa efek.");
     rawPlayButton.onClick = [this]
     {
-        processor.triggerPreviewRaw();
+        float s = 0.0f, e = 1.0f;
+        computePreviewRange (s, e);
+        processor.triggerPreview (PreviewMode::Raw, s, e);
         updateControlStates();
     };
     addAndMakeVisible (rawPlayButton);
 
     dragWavButton.setClickingTogglesState (false);
     dragWavButton.setWantsKeyboardFocus (true);
-    dragWavButton.setExplicitFocusOrder (5);
-    dragWavButton.setTooltip ("EN: Drag the rendered 32-bit float WAV directly onto the FL Studio Playlist.\nID: Seret file WAV 32-bit float hasil render langsung ke Playlist FL Studio.");
+    dragWavButton.setExplicitFocusOrder (6);
+    dragWavButton.setTooltip ("EN: Drag rendered 32-bit float WAV (aligned 1:1 with timeline) onto FL Studio Playlist.\nID: Seret file WAV 32-bit float hasil render (sejajar 1:1 dengan timeline) ke Playlist FL Studio.");
     addAndMakeVisible (dragWavButton);
 
-    // 8 rotary knobs (focus order 6..13)
+    // 8 rotary knobs (focus order 7..14)
     auto& apvts = processor.getAPVTS();
 
     sliceKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SLICE", apvts, PreVerbAudioProcessor::kParamSliceMs,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 6,
-        "EN: Capture duration after trigger (150-800 ms).\nID: Durasi rekaman setelah pemicu (150-800 ms).");
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 7,
+        "EN: Capture duration for ARM/NOW (150-800 ms).\nID: Durasi rekaman untuk ARM/NOW (150-800 ms).");
 
     threshKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "THRESH", apvts, PreVerbAudioProcessor::kParamThreshDb,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 7,
-        "EN: Input level threshold to trigger auto-capture (-60 to -6 dB).\nID: Batas level input untuk memicu rekam otomatis (-60 sampai -6 dB).");
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 8,
+        "EN: Auto-capture trigger threshold (-60 to -6 dB).\nID: Batas level pemicu rekam otomatis (-60 sampai -6 dB).");
 
     lengthKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LENGTH", apvts, PreVerbAudioProcessor::kParamLength,
-        [] (double v) { return formatLengthChoice (v); }, 8,
-        "EN: Output swell duration synced to host BPM.\nID: Panjang hasil efek swell sesuai BPM FL Studio.");
+        [] (double v) { return formatLengthChoice (v); }, 9,
+        "EN: Swell duration synced to host BPM.\nID: Panjang efek swell sesuai BPM FL Studio.");
 
     sizeKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SIZE", apvts, PreVerbAudioProcessor::kParamSize,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 9,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 10,
         "EN: Reverb room size and tail sustain (0-100%).\nID: Ukuran ruang reverb dan panjang ekor gema (0-100%).");
 
     hpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "HPF", apvts, PreVerbAudioProcessor::kParamHpfHz,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 10,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 11,
         "EN: High-pass filter to cut low-end mud (20-1000 Hz).\nID: Filter low-cut untuk membersihkan suara bass yang keruh (20-1000 Hz).");
 
     lpfKnob = std::make_unique<PreVerbKnobControl> (
@@ -736,17 +1223,17 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
             if (v >= 1000.0)
                 return juce::String (v / 1000.0, 1) + " kHz";
             return juce::String (static_cast<int> (std::llround (v))) + " Hz";
-        }, 11,
+        }, 12,
         "EN: Low-pass filter to tame harsh highs (1-20 kHz).\nID: Filter high-cut untuk meredam frekuensi tinggi yang tajam (1-20 kHz).");
 
     curveKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "CURVE", apvts, PreVerbAudioProcessor::kParamCurve,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 12,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 13,
         "EN: Swell start shape: 0% rises early (full bar), 100% rushes late.\nID: Bentuk mulai efek: 0% naik lebih awal (penuh 1 bar), 100% naik di akhir.");
 
     outKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "OUT", apvts, PreVerbAudioProcessor::kParamOutputDb,
-        [] (double v) { return juce::String (v, 1) + " dB"; }, 13,
+        [] (double v) { return juce::String (v, 1) + " dB"; }, 14,
         "EN: Output volume trim to prevent over 0 dB (-24.0 to 0.0 dB).\nID: Pengatur volume output agar tidak over 0 dB (-24.0 sampai 0.0 dB).");
 
     addAndMakeVisible (*sliceKnob);
@@ -769,54 +1256,142 @@ PreVerbAudioProcessorEditor::~PreVerbAudioProcessorEditor()
     setLookAndFeel (nullptr);
 }
 
+bool PreVerbAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        processor.undoBlocks();
+        updateControlStates();
+        waveformView.repaint();
+        minimapView.repaint();
+        return true;
+    }
+    if (key == juce::KeyPress ('y', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        processor.redoBlocks();
+        updateControlStates();
+        waveformView.repaint();
+        minimapView.repaint();
+        return true;
+    }
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        const int sel = processor.getSelectedBlockIndex();
+        if (sel >= 0)
+        {
+            processor.removeBlock (sel);
+            updateControlStates();
+            waveformView.repaint();
+            minimapView.repaint();
+            return true;
+        }
+    }
+    return false;
+}
+
+void PreVerbAudioProcessorEditor::computePreviewRange (float& outStartNorm, float& outEndNorm) const
+{
+    outStartNorm = 0.0f;
+    outEndNorm = 1.0f;
+
+    if (! processor.isTimelineMode())
+    {
+        if (waveformView.getViewMode() == WaveformViewMode::Raw)
+        {
+            outStartNorm = processor.getTrimStartNorm();
+            outEndNorm = processor.getTrimEndNorm();
+        }
+        return;
+    }
+
+    // If zoomed in, play the visible viewport range; if a block is selected at 1.0x, play from lead-in before block to block end.
+    if (waveformView.getZoom() > 1.01f)
+    {
+        outStartNorm = waveformView.getViewStart();
+        outEndNorm = juce::jmin (1.0f, outStartNorm + 1.0f / waveformView.getZoom());
+        return;
+    }
+
+    const int sel = processor.getSelectedBlockIndex();
+    const auto blocks = processor.getBlocks();
+    if (sel >= 0 && sel < static_cast<int> (blocks.size()))
+    {
+        const double totalMs = processor.getCachedDryDurationMs();
+        const double beats = SwellRenderer::beatsForLengthIndex (processor.getActiveLengthIndex());
+        const double bpm = juce::jmax (1.0, processor.getHostBpm());
+        const double swellMs = (60.0 / bpm) * beats * 1000.0;
+        const float leadNorm = (totalMs > 1.0) ? static_cast<float> (swellMs / totalMs) : 0.25f;
+        outStartNorm = juce::jmax (0.0f, blocks[static_cast<size_t> (sel)].startNorm - leadNorm);
+        outEndNorm = juce::jmin (1.0f, blocks[static_cast<size_t> (sel)].endNorm + 0.02f);
+    }
+}
+
 void PreVerbAudioProcessorEditor::resized()
 {
-    // Exact 640x368 layout: 16 + 36 + 10 + 28 + 6 + 148 + 12 + 96 + 16 = 368 px
+    // Exact 820x440 layout: 16 + 36 + 10 + 28 + 6 + 180 + 6 + 34 + 12 + 96 + 16 = 440 px
     auto bounds = getLocalBounds().reduced (16);
     topBarBounds = bounds.removeFromTop (36);
     bounds.removeFromTop (10);
     toolbarBounds = bounds.removeFromTop (28);
     bounds.removeFromTop (6);
-    waveformBounds = bounds.removeFromTop (148);
+    waveformBounds = bounds.removeFromTop (180);
+    bounds.removeFromTop (6);
+    minimapBounds = bounds.removeFromTop (34);
     bounds.removeFromTop (12);
     controlStripBounds = bounds.removeFromTop (96);
 
-    // Waveform Toolbar (608x28)
+    // Waveform Toolbar (788x28)
     auto tb = toolbarBounds;
-    viewSwellButton.setBounds (tb.removeFromLeft (64));
-    tb.removeFromLeft (6);
-    viewRawButton.setBounds (tb.removeFromLeft (56));
+    viewMixButton.setBounds (tb.removeFromLeft (46));
+    tb.removeFromLeft (4);
+    viewSwellButton.setBounds (tb.removeFromLeft (56));
+    tb.removeFromLeft (4);
+    viewRawButton.setBounds (tb.removeFromLeft (46));
+    tb.removeFromLeft (8);
+    undoButton.setBounds (tb.removeFromLeft (48));
+    tb.removeFromLeft (4);
+    redoButton.setBounds (tb.removeFromLeft (48));
+    tb.removeFromLeft (4);
+    clearButton.setBounds (tb.removeFromLeft (52));
+    tb.removeFromLeft (8);
+    loopButton.setBounds (tb.removeFromLeft (48));
     tb.removeFromLeft (10);
-    durationReadoutBounds = tb.removeFromLeft (140);
 
     zoomResetButton.setBounds (tb.removeFromRight (48));
-    tb.removeFromRight (6);
-    zoomInButton.setBounds (tb.removeFromRight (28));
-    zoomReadoutBounds = tb.removeFromRight (42);
-    zoomOutButton.setBounds (tb.removeFromRight (28));
+    tb.removeFromRight (4);
+    zoomInButton.setBounds (tb.removeFromRight (26));
+    zoomReadoutBounds = tb.removeFromRight (40);
+    zoomOutButton.setBounds (tb.removeFromRight (26));
+    tb.removeFromRight (8);
+
+    durationReadoutBounds = tb;
 
     waveformView.setBounds (waveformBounds);
+    minimapView.setBounds (minimapBounds);
 
-    // Control Strip: left action group 212px + 12px gap + right knob group 504px = 728px
+    // Control Strip: left action group 260px + 12px gap + right knob group 516px = 788px
     auto strip = controlStripBounds;
-    auto actionArea = strip.removeFromLeft (212);
+    auto actionArea = strip.removeFromLeft (260);
     strip.removeFromLeft (12);
     auto knobArea = strip;
 
     auto topRow = actionArea.removeFromTop (44);
-    armButton.setBounds (topRow.removeFromLeft (142));
+    recButton.setBounds (topRow.removeFromLeft (84));
+    topRow.removeFromLeft (6);
+    armButton.setBounds (topRow.removeFromLeft (100));
     topRow.removeFromLeft (6);
     nowButton.setBounds (topRow.removeFromLeft (64));
 
     actionArea.removeFromTop (8);
     auto bottomRow = actionArea.removeFromTop (44);
-    playButton.setBounds (bottomRow.removeFromLeft (64));
+    playButton.setBounds (bottomRow.removeFromLeft (84));
     bottomRow.removeFromLeft (6);
-    rawPlayButton.setBounds (bottomRow.removeFromLeft (56));
+    rawPlayButton.setBounds (bottomRow.removeFromLeft (74));
     bottomRow.removeFromLeft (6);
-    dragWavButton.setBounds (bottomRow.removeFromLeft (80));
+    dragWavButton.setBounds (bottomRow.removeFromLeft (90));
 
-    constexpr int knobSlotWidth = 63; // 8 * 63 = 504px
+    knobArea.removeFromLeft (2); // Center 8 * 64 = 512px inside 516px
+    constexpr int knobSlotWidth = 64;
     if (sliceKnob != nullptr)  sliceKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (threshKnob != nullptr) threshKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (lengthKnob != nullptr) lengthKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
@@ -832,6 +1407,7 @@ void PreVerbAudioProcessorEditor::timerCallback()
     const auto st = processor.getPluginState();
     const int renderGen = processor.getActiveRenderGeneration();
     const int rawGen = processor.getActiveRawGeneration();
+    const int bGen = processor.getBlocksGeneration();
     const int bpmRounded = static_cast<int> (std::llround (processor.getHostBpm()));
     const bool isFallback = processor.isUsingFallbackBpm();
     const int lengthIdx = processor.getActiveLengthIndex();
@@ -839,14 +1415,17 @@ void PreVerbAudioProcessorEditor::timerCallback()
     const auto pMode = processor.getActivePreviewMode();
 
     const bool stateChanged = (st != lastState);
-    const bool topBarDirty = stateChanged || (bpmRounded != lastBpmRounded) || (isFallback != lastFallbackBpm);
-    const bool toolbarDirty = stateChanged || (lengthIdx != lastLengthIdx) || (hotWarn != lastHotWarning) || (rawGen != lastRawGen);
-    const bool waveDirty = (st == PluginState::Armed)
+    const bool liveMeterActive = (st == PluginState::Armed || st == PluginState::Recording);
+    const bool topBarDirty = stateChanged || (bpmRounded != lastBpmRounded) || (isFallback != lastFallbackBpm) || (bGen != lastBlocksGen);
+    const bool toolbarDirty = stateChanged || (lengthIdx != lastLengthIdx) || (hotWarn != lastHotWarning)
+                              || (rawGen != lastRawGen) || (bGen != lastBlocksGen);
+    const bool waveDirty = liveMeterActive
                            || (pMode != PreviewMode::None)
                            || (pMode != lastPreviewMode)
                            || stateChanged
                            || (renderGen != lastRenderGen)
                            || (rawGen != lastRawGen)
+                           || (bGen != lastBlocksGen)
                            || (lengthIdx != lastLengthIdx);
 
     if (topBarDirty || toolbarDirty || waveDirty || (pMode != lastPreviewMode))
@@ -858,10 +1437,13 @@ void PreVerbAudioProcessorEditor::timerCallback()
         repaint (toolbarBounds);
     if (waveDirty)
         waveformView.repaint();
+    if (rawGen != lastRawGen || bGen != lastBlocksGen)
+        minimapView.repaint();
 
     lastState = st;
     lastRenderGen = renderGen;
     lastRawGen = rawGen;
+    lastBlocksGen = bGen;
     lastBpmRounded = bpmRounded;
     lastFallbackBpm = isFallback;
     lastLengthIdx = lengthIdx;
@@ -873,48 +1455,61 @@ void PreVerbAudioProcessorEditor::updateControlStates()
 {
     const auto st = processor.getPluginState();
     const bool isProcessing = (st == PluginState::Processing);
+    const bool isRecording = (st == PluginState::Recording);
     const bool isArmed = (st == PluginState::Armed);
-    const bool isReady = (st == PluginState::Ready);
+    const bool isReady = (st == PluginState::Ready) && processor.hasRenderedSwell();
     const bool hasRaw = processor.hasCachedDrySlice();
     const auto mode = processor.getActivePreviewMode();
 
     // Waveform toolbar toggles
-    const bool isRawView = (waveformView.getViewMode() == WaveformViewMode::Raw);
-    viewSwellButton.setToggleState (! isRawView, juce::dontSendNotification);
+    const auto vMode = waveformView.getViewMode();
+    viewMixButton.setToggleState (vMode == WaveformViewMode::Mix, juce::dontSendNotification);
+    viewSwellButton.setToggleState (vMode == WaveformViewMode::Swell, juce::dontSendNotification);
     viewRawButton.setEnabled (hasRaw);
-    viewRawButton.setToggleState (isRawView && hasRaw, juce::dontSendNotification);
-    viewRawButton.setMouseCursor (hasRaw ? juce::MouseCursor::PointingHandCursor
-                                         : juce::MouseCursor::NormalCursor);
+    viewRawButton.setToggleState (vMode == WaveformViewMode::Raw && hasRaw, juce::dontSendNotification);
+    viewRawButton.setMouseCursor (hasRaw ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+
+    const bool canU = processor.canUndo();
+    const bool canR = processor.canRedo();
+    const bool hasBlocks = processor.getBlockCount() > 0;
+    undoButton.setEnabled (canU);
+    redoButton.setEnabled (canR);
+    clearButton.setEnabled (hasBlocks);
+    undoButton.setMouseCursor (canU ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    redoButton.setMouseCursor (canR ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    clearButton.setMouseCursor (hasBlocks ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+
+    loopButton.setToggleState (processor.isLoopEnabled(), juce::dontSendNotification);
 
     const bool isZoomed = (waveformView.getZoom() > 1.01f);
     zoomResetButton.setEnabled (isZoomed);
-    zoomResetButton.setMouseCursor (isZoomed ? juce::MouseCursor::PointingHandCursor
-                                             : juce::MouseCursor::NormalCursor);
+    zoomResetButton.setMouseCursor (isZoomed ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
     // Control strip buttons
-    armButton.setEnabled (! isProcessing);
+    recButton.setEnabled (! isProcessing);
+    recButton.setToggleState (isRecording, juce::dontSendNotification);
+    recButton.setButtonText (isRecording ? "STOP REC" : "REC");
+    recButton.setMouseCursor (recButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+
+    armButton.setEnabled (! isProcessing && ! isRecording);
     armButton.setToggleState (isArmed, juce::dontSendNotification);
     armButton.setButtonText (isArmed ? "ARMED" : "ARM");
-    armButton.setMouseCursor (armButton.isEnabled() ? juce::MouseCursor::PointingHandCursor
-                                                    : juce::MouseCursor::NormalCursor);
+    armButton.setMouseCursor (armButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
-    nowButton.setEnabled (! isProcessing);
-    nowButton.setMouseCursor (nowButton.isEnabled() ? juce::MouseCursor::PointingHandCursor
-                                                    : juce::MouseCursor::NormalCursor);
+    nowButton.setEnabled (! isProcessing && ! isRecording);
+    nowButton.setMouseCursor (nowButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
-    const bool playingSwell = (mode == PreviewMode::Swell);
+    const bool playingMain = (mode == PreviewMode::Swell || mode == PreviewMode::Mix);
     playButton.setEnabled (isReady);
-    playButton.setToggleState (playingSwell, juce::dontSendNotification);
-    playButton.setButtonText (playingSwell ? "STOP" : "PLAY");
-    playButton.setMouseCursor (isReady ? juce::MouseCursor::PointingHandCursor
-                                       : juce::MouseCursor::NormalCursor);
+    playButton.setToggleState (playingMain, juce::dontSendNotification);
+    playButton.setButtonText (playingMain ? "STOP" : "PLAY");
+    playButton.setMouseCursor (isReady ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
     const bool playingRaw = (mode == PreviewMode::Raw);
-    rawPlayButton.setEnabled (hasRaw);
+    rawPlayButton.setEnabled (hasRaw && ! isRecording);
     rawPlayButton.setToggleState (playingRaw, juce::dontSendNotification);
     rawPlayButton.setButtonText (playingRaw ? "STOP" : "RAW");
-    rawPlayButton.setMouseCursor (hasRaw ? juce::MouseCursor::PointingHandCursor
-                                         : juce::MouseCursor::NormalCursor);
+    rawPlayButton.setMouseCursor (rawPlayButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
     dragWavButton.setEnabled (isReady);
     if (isReady)
@@ -942,7 +1537,12 @@ void PreVerbAudioProcessorEditor::drawTopBar (juce::Graphics& g, juce::Rectangle
 {
     g.setFont (lookAndFeel.getSemiBoldFont (16.0f).withExtraKerningFactor (0.06f));
     g.setColour (PreVerbTheme::textPrimary);
-    g.drawText ("PREVERB", area.withWidth (160), juce::Justification::centredLeft, false);
+    g.drawText ("PREVERB", area.withWidth (140), juce::Justification::centredLeft, false);
+
+    // Subtle version tag beside wordmark
+    g.setFont (lookAndFeel.getMediumFont (10.0f));
+    g.setColour (PreVerbTheme::textMuted);
+    g.drawText ("v2.0", area.withTrimmedLeft (100).withWidth (40), juce::Justification::centredLeft, false);
 
     const auto st = processor.getPluginState();
     juce::Colour dotCol = PreVerbTheme::textMuted;
@@ -952,13 +1552,14 @@ void PreVerbAudioProcessorEditor::drawTopBar (juce::Graphics& g, juce::Rectangle
     {
         case PluginState::Idle:       dotCol = PreVerbTheme::textMuted;    statusText = "IDLE"; break;
         case PluginState::Armed:      dotCol = PreVerbTheme::accentSignal; statusText = "ARMED"; break;
+        case PluginState::Recording:  dotCol = PreVerbTheme::accentSignal; statusText = "RECORDING"; break;
         case PluginState::Processing: dotCol = PreVerbTheme::accentSignal; statusText = "PROCESSING"; break;
         case PluginState::Ready:      dotCol = PreVerbTheme::stateReady;   statusText = "READY"; break;
         case PluginState::Error:      dotCol = PreVerbTheme::stateDanger;  statusText = "ERROR"; break;
     }
 
     auto rightArea = area;
-    auto statusBox = rightArea.removeFromRight (108);
+    auto statusBox = rightArea.removeFromRight (114);
     g.setFont (lookAndFeel.getSemiBoldFont (11.0f).withExtraKerningFactor (0.04f));
     const int textW = static_cast<int> (std::ceil (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), statusText)));
     const int totalStatusW = 6 + 6 + textW;
@@ -994,20 +1595,18 @@ void PreVerbAudioProcessorEditor::drawTopBar (juce::Graphics& g, juce::Rectangle
 
 void PreVerbAudioProcessorEditor::drawToolbarReadouts (juce::Graphics& g)
 {
-    // Duration / Trim info readout (tabular, muted)
     g.setFont (lookAndFeel.getMediumFont (10.0f));
     g.setColour (PreVerbTheme::textMuted);
 
     juce::String infoText;
-    if (waveformView.getViewMode() == WaveformViewMode::Raw && processor.hasCachedDrySlice())
+    if (processor.hasCachedDrySlice())
     {
-        const double totalMs = processor.getCachedDryDurationMs();
-        const double trimmedMs = totalMs * static_cast<double> (processor.getTrimEndNorm() - processor.getTrimStartNorm());
-        infoText = "TRIM: " + juce::String (static_cast<int> (std::llround (trimmedMs))) + " ms";
-    }
-    else if (processor.getPluginState() == PluginState::Ready)
-    {
-        infoText = "LEN: " + formatLengthChoice (processor.getActiveLengthIndex());
+        const int bc = processor.getBlockCount();
+        const double durSec = processor.getCachedDryDurationMs() / 1000.0;
+        if (processor.isTimelineMode())
+            infoText = juce::String (bc) + (bc == 1 ? " BLOCK · " : " BLOCKS · ") + juce::String (durSec, 1) + " s";
+        else
+            infoText = "LEN: " + formatLengthChoice (processor.getActiveLengthIndex());
     }
 
     if (infoText.isNotEmpty())
@@ -1023,7 +1622,6 @@ void PreVerbAudioProcessorEditor::drawToolbarReadouts (juce::Graphics& g)
         }
     }
 
-    // Zoom factor readout (1.0x .. 16.0x)
     g.setFont (lookAndFeel.getSemiBoldFont (11.0f));
     g.setColour (PreVerbTheme::textPrimary);
     g.drawText (juce::String (waveformView.getZoom(), 1) + "x",

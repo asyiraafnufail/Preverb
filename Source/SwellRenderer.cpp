@@ -177,8 +177,9 @@ bool SwellRenderer::renderSingleBlockBuffer (const juce::AudioBuffer<float>& dry
     const double sampleRate = (params.sampleRate > 1000.0) ? params.sampleRate : 44100.0;
     const int targetSamples = computeTargetSamples (params.lengthIndex, params.bpm, sampleRate);
 
-    // Ensure enough tail room for the reverb decay before reversal.
-    const int tailSamples = juce::jmax (targetSamples, static_cast<int> (std::llround (sampleRate * 4.0)));
+    // Ensure enough tail room for the reverb decay and pre-delay latency trim before reversal.
+    const int extraHeadroom = static_cast<int> (std::llround (sampleRate * 0.25));
+    const int tailSamples = juce::jmax (targetSamples + extraHeadroom, static_cast<int> (std::llround (sampleRate * 4.0)));
     const int workSamples = drySamples + tailSamples;
 
     // 1. 100% Wet Reverb.
@@ -222,21 +223,42 @@ bool SwellRenderer::renderSingleBlockBuffer (const juce::AudioBuffer<float>& dry
         std::reverse (data, data + workSamples);
     }
 
-    // 3. Trim/Pad to host BPM-synced LENGTH (keep the END so peak lands right before vocal onset).
+    // Trim trailing silence caused by Freeverb comb/allpass pre-delay latency reversing to the end.
+    const float maxWet = workBuffer.getMagnitude (0, workSamples);
+    if (! std::isfinite (maxWet) || maxWet < 1.0e-6f)
+    {
+        outError = "CAPTURE FAILED: SIGNAL TOO QUIET. CHECK ROUTING AND RE-ARM.";
+        return false;
+    }
+
+    const float onsetThresh = maxWet * 0.05f;
+    int activeEnd = workSamples;
+    for (int i = workSamples - 1; i >= 0; --i)
+    {
+        const float a = juce::jmax (std::abs (workBuffer.getSample (0, i)),
+                                    std::abs (workBuffer.getSample (1, i)));
+        if (a >= onsetThresh)
+        {
+            activeEnd = juce::jlimit (1, workSamples, i + 1);
+            break;
+        }
+    }
+
+    // 3. Trim/Pad to host BPM-synced LENGTH (ending at activeEnd so peak lands right at vocal onset).
     outBuffer.setSize (2, targetSamples, false, true, false);
     outBuffer.clear();
 
-    if (workSamples >= targetSamples)
+    if (activeEnd >= targetSamples)
     {
-        const int srcStart = workSamples - targetSamples;
+        const int srcStart = activeEnd - targetSamples;
         for (int ch = 0; ch < 2; ++ch)
             outBuffer.copyFrom (ch, 0, workBuffer, ch, srcStart, targetSamples);
     }
     else
     {
-        const int dstStart = targetSamples - workSamples;
+        const int dstStart = targetSamples - activeEnd;
         for (int ch = 0; ch < 2; ++ch)
-            outBuffer.copyFrom (ch, dstStart, workBuffer, ch, 0, workSamples);
+            outBuffer.copyFrom (ch, dstStart, workBuffer, ch, 0, activeEnd);
     }
 
     // 4. Zero-phase RMS envelope-guided swell shaping (CURVE: 0% early full-bar .. 100% late rush).

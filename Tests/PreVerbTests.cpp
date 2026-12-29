@@ -379,6 +379,32 @@ int main()
                res.errorMessage);
     }
 
+    // Test 13: No dead-air gap at the end of rendered swell (before 5 ms micro fade-out)
+    {
+        RenderParams p;
+        p.sampleRate = sampleRate;
+        p.bpm = 100.0;
+        p.lengthIndex = 3; // 1 Bar
+        p.sizePct = 85.0f;
+        p.curve = 0.30f;
+        p.outputDb = 0.0f;
+
+        auto res = SwellRenderer::renderSwell (dryBurst, p, tempDir);
+        check (res.success, "100 BPM 1 Bar render succeeds for gap check", res.errorMessage);
+        if (res.success)
+        {
+            const int n = res.buffer.getNumSamples();
+            const int fade5Ms = static_cast<int> (std::llround (sampleRate * 0.005));
+            const int win25Ms = static_cast<int> (std::llround (sampleRate * 0.025));
+            const int winStart = juce::jmax (0, n - fade5Ms - win25Ms);
+            const float overallPeak = res.buffer.getMagnitude (0, n);
+            const float tailPeak = res.buffer.getMagnitude (winStart, win25Ms);
+            check (tailPeak >= overallPeak * 0.25f,
+                   "No dead-air gap before 5 ms micro fade-out",
+                   "tailPeak=" + juce::String (tailPeak) + " overallPeak=" + juce::String (overallPeak));
+        }
+    }
+
     // Cleanup temp directory
     tempDir.deleteRecursively();
 

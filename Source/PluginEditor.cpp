@@ -663,7 +663,7 @@ void WaveformView::paint (juce::Graphics& g)
         {
             g.setFont (lookAndFeel.getMediumFont (11.0f).withExtraKerningFactor (0.04f));
             g.setColour (PreVerbTheme::textMuted);
-            g.drawText ("DROP WAV/MP3 FILE HERE, CLICK REC FOR LONG AUDIO, OR ARM TO AUTO-CAPTURE",
+            g.drawText ("DROP AUDIO FILE HERE, OR CLICK REC / LOAD TO START",
                         inner,
                         juce::Justification::centred,
                         false);
@@ -791,7 +791,7 @@ void WaveformView::paint (juce::Graphics& g)
                 g.drawRoundedRectangle (badge, 3.0f, 1.0f);
                 g.setFont (lookAndFeel.getSemiBoldFont (10.5f).withExtraKerningFactor (0.04f));
                 g.setColour (PreVerbTheme::textPrimary);
-                g.drawText ("CLICK AND DRAG ON WAVEFORM TO DRAW A PRE-VERB BLOCK", badge, juce::Justification::centred, false);
+                g.drawText ("CLICK & DRAG ON WAVEFORM TO DRAW A PRE-VERB BLOCK", badge, juce::Justification::centred, false);
             }
 
             // Non-blocking processing banner while re-rendering in background.
@@ -991,7 +991,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
 
     setupToggleBtn (viewMixButton,
-                    "EN: Timeline view: draw blocks on dry audio and preview orange swells inline.\nID: Tampilan timeline: blok langsung di audio asli dan lihat preview efek oranye.",
+                    "EN: Timeline view (Dry + orange Swell). PLAY auditions this mix.\nID: Tampilan timeline (Vokal + efek oranye). PLAY memutar gabungan ini.",
                     PreVerbTheme::stateReady);
     viewMixButton.onClick = [this]
     {
@@ -1001,7 +1001,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
 
     setupToggleBtn (viewSwellButton,
-                    "EN: Show rendered reverse reverb swell stem only.\nID: Tampilkan bentuk gelombang hasil efek reverse reverb saja.",
+                    "EN: Swell-only view. PLAY auditions the reverse reverb stem solo.\nID: Tampilan efek saja. PLAY memutar suara reverse reverb solo.",
                     PreVerbTheme::stateReady);
     viewSwellButton.onClick = [this]
     {
@@ -1011,7 +1011,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
 
     setupToggleBtn (viewRawButton,
-                    "EN: Show raw dry audio with editable S/E blocks.\nID: Tampilkan audio mentah dengan blok S/E yang bisa diedit.",
+                    "EN: Dry audio view with editable S/E blocks. PLAY auditions dry audio.\nID: Tampilan audio mentah dengan blok S/E. PLAY memutar audio asli.",
                     PreVerbTheme::stateReady);
     viewRawButton.onClick = [this]
     {
@@ -1086,7 +1086,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     minimapView.setTooltip ("EN: Minimap navigator: click or drag to pan zoomed timeline, scroll to zoom.\nID: Peta navigasi: klik atau geser untuk pindah posisi timeline, scroll untuk zoom.");
     addAndMakeVisible (minimapView);
 
-    // Control strip action buttons (all 44px tall, explicit tab order 1..6)
+    // Control strip action buttons (44px tall, explicit tab order 1..4)
     recButton.setClickingTogglesState (false);
     recButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
     recButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
@@ -1095,7 +1095,7 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     recButton.setWantsKeyboardFocus (true);
     recButton.setExplicitFocusOrder (1);
     recButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    recButton.setTooltip ("EN: Record long vocal audio (up to 120s) to draw multiple pre-verb blocks.\nID: Rekam vokal panjang (hingga 120 detik) untuk nge-blok banyak efek sekaligus.");
+    recButton.setTooltip ("EN: Record audio from mixer track (up to 120s). Click again to stop.\nID: Rekam audio dari mixer (hingga 120 detik). Klik lagi untuk berhenti.");
     recButton.onClick = [this]
     {
         processor.toggleLongRecord();
@@ -1111,39 +1111,41 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     };
     addAndMakeVisible (recButton);
 
-    armButton.setClickingTogglesState (false);
-    armButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
-    armButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::accentSignal);
-    armButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
-    armButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
-    armButton.setWantsKeyboardFocus (true);
-    armButton.setExplicitFocusOrder (2);
-    armButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    armButton.setTooltip ("EN: Arm short auto-capture when input crosses THRESH.\nID: Siagakan rekam otomatis pendek saat sinyal melewati THRESH.");
-    armButton.onClick = [this]
+    loadButton.setClickingTogglesState (false);
+    loadButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
+    loadButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
+    loadButton.setWantsKeyboardFocus (true);
+    loadButton.setExplicitFocusOrder (2);
+    loadButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    loadButton.setTooltip ("EN: Open a WAV, AIFF, FLAC, MP3, or OGG audio file into the timeline.\nID: Buka file audio WAV, AIFF, FLAC, MP3, atau OGG ke timeline.");
+    loadButton.onClick = [this]
     {
-        processor.toggleArm();
-        updateControlStates();
-        repaint();
-        waveformView.repaint();
-    };
-    addAndMakeVisible (armButton);
+        fileChooser = std::make_unique<juce::FileChooser> (
+            "Load Audio File",
+            juce::File(),
+            "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
 
-    nowButton.setClickingTogglesState (false);
-    nowButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
-    nowButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
-    nowButton.setWantsKeyboardFocus (true);
-    nowButton.setExplicitFocusOrder (3);
-    nowButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    nowButton.setTooltip ("EN: Capture short slice immediately without waiting for threshold.\nID: Rekam potongan pendek langsung sekarang tanpa menunggu threshold.");
-    nowButton.onClick = [this]
-    {
-        processor.triggerManualCaptureNow();
-        updateControlStates();
-        repaint();
-        waveformView.repaint();
+        juce::Component::SafePointer<PreVerbAudioProcessorEditor> safeThis (this);
+        fileChooser->launchAsync (
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safeThis] (const juce::FileChooser& fc)
+            {
+                if (safeThis == nullptr)
+                    return;
+
+                const auto file = fc.getResult();
+                if (file.existsAsFile() && safeThis->processor.loadAudioFile (file))
+                {
+                    safeThis->waveformView.setViewMode (WaveformViewMode::Mix);
+                    safeThis->waveformView.resetZoom();
+                    safeThis->updateControlStates();
+                    safeThis->repaint();
+                    safeThis->waveformView.repaint();
+                    safeThis->minimapView.repaint();
+                }
+            });
     };
-    addAndMakeVisible (nowButton);
+    addAndMakeVisible (loadButton);
 
     playButton.setClickingTogglesState (false);
     playButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
@@ -1151,69 +1153,38 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
     playButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
     playButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
     playButton.setWantsKeyboardFocus (true);
-    playButton.setExplicitFocusOrder (4);
-    playButton.setTooltip ("EN: Preview rendered swell (plays Dry+Swell mix in MIX view, or Swell solo in SWELL view).\nID: Dengarkan hasil efek (putar Dry+Efek di mode MIX, atau efek saja di mode SWELL).");
-    playButton.onClick = [this]
-    {
-        float s = 0.0f, e = 1.0f;
-        computePreviewRange (s, e);
-        const auto mode = (waveformView.getViewMode() == WaveformViewMode::Mix && processor.isTimelineMode())
-                              ? PreviewMode::Mix
-                              : PreviewMode::Swell;
-        processor.triggerPreview (mode, s, e);
-        updateControlStates();
-    };
+    playButton.setExplicitFocusOrder (3);
+    playButton.setTooltip ("EN: Play or stop preview for the active view (MIX, SWELL, or DRY). Shortcut: Space.\nID: Putar atau hentikan preview sesuai tampilan aktif (MIX, SWELL, atau DRY). Pintasan: Spasi.");
+    playButton.onClick = [this] { triggerPlayToggle(); };
     addAndMakeVisible (playButton);
-
-    rawPlayButton.setClickingTogglesState (false);
-    rawPlayButton.setColour (juce::TextButton::buttonColourId, PreVerbTheme::bgPanel);
-    rawPlayButton.setColour (juce::TextButton::buttonOnColourId, PreVerbTheme::stateReady);
-    rawPlayButton.setColour (juce::TextButton::textColourOffId, PreVerbTheme::textPrimary);
-    rawPlayButton.setColour (juce::TextButton::textColourOnId, PreVerbTheme::bgBase);
-    rawPlayButton.setWantsKeyboardFocus (true);
-    rawPlayButton.setExplicitFocusOrder (5);
-    rawPlayButton.setTooltip ("EN: Audition raw dry audio without effects.\nID: Dengarkan rekaman mentah tanpa efek.");
-    rawPlayButton.onClick = [this]
-    {
-        float s = 0.0f, e = 1.0f;
-        computePreviewRange (s, e);
-        processor.triggerPreview (PreviewMode::Raw, s, e);
-        updateControlStates();
-    };
-    addAndMakeVisible (rawPlayButton);
 
     dragWavButton.setClickingTogglesState (false);
     dragWavButton.setWantsKeyboardFocus (true);
-    dragWavButton.setExplicitFocusOrder (6);
+    dragWavButton.setExplicitFocusOrder (4);
     dragWavButton.setTooltip ("EN: Drag rendered 32-bit float WAV (aligned 1:1 with timeline) onto FL Studio Playlist.\nID: Seret file WAV 32-bit float hasil render (sejajar 1:1 dengan timeline) ke Playlist FL Studio.");
     addAndMakeVisible (dragWavButton);
 
-    // 8 rotary knobs (focus order 7..14)
+    // 6 swell-shaping rotary knobs (focus order 5..10)
     auto& apvts = processor.getAPVTS();
-
-    sliceKnob = std::make_unique<PreVerbKnobControl> (
-        lookAndFeel, "SLICE", apvts, PreVerbAudioProcessor::kParamSliceMs,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " ms"; }, 7,
-        "EN: Capture duration for ARM/NOW (150-800 ms).\nID: Durasi rekaman untuk ARM/NOW (150-800 ms).");
-
-    threshKnob = std::make_unique<PreVerbKnobControl> (
-        lookAndFeel, "THRESH", apvts, PreVerbAudioProcessor::kParamThreshDb,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " dB"; }, 8,
-        "EN: Auto-capture trigger threshold (-60 to -6 dB).\nID: Batas level pemicu rekam otomatis (-60 sampai -6 dB).");
 
     lengthKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "LENGTH", apvts, PreVerbAudioProcessor::kParamLength,
-        [] (double v) { return formatLengthChoice (v); }, 9,
+        [] (double v) { return formatLengthChoice (v); }, 5,
         "EN: Swell duration synced to host BPM.\nID: Panjang efek swell sesuai BPM FL Studio.");
 
     sizeKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "SIZE", apvts, PreVerbAudioProcessor::kParamSize,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 10,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + "%"; }, 6,
         "EN: Reverb room size and tail sustain (0-100%).\nID: Ukuran ruang reverb dan panjang ekor gema (0-100%).");
+
+    curveKnob = std::make_unique<PreVerbKnobControl> (
+        lookAndFeel, "CURVE", apvts, PreVerbAudioProcessor::kParamCurve,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 7,
+        "EN: Swell start shape: 0% rises early (full bar), 100% rushes late.\nID: Bentuk mulai efek: 0% naik lebih awal (penuh 1 bar), 100% naik di akhir.");
 
     hpfKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "HPF", apvts, PreVerbAudioProcessor::kParamHpfHz,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 11,
+        [] (double v) { return juce::String (static_cast<int> (std::llround (v))) + " Hz"; }, 8,
         "EN: High-pass filter to cut low-end mud (20-1000 Hz).\nID: Filter low-cut untuk membersihkan suara bass yang keruh (20-1000 Hz).");
 
     lpfKnob = std::make_unique<PreVerbKnobControl> (
@@ -1223,26 +1194,19 @@ PreVerbAudioProcessorEditor::PreVerbAudioProcessorEditor (PreVerbAudioProcessor&
             if (v >= 1000.0)
                 return juce::String (v / 1000.0, 1) + " kHz";
             return juce::String (static_cast<int> (std::llround (v))) + " Hz";
-        }, 12,
+        }, 9,
         "EN: Low-pass filter to tame harsh highs (1-20 kHz).\nID: Filter high-cut untuk meredam frekuensi tinggi yang tajam (1-20 kHz).");
-
-    curveKnob = std::make_unique<PreVerbKnobControl> (
-        lookAndFeel, "CURVE", apvts, PreVerbAudioProcessor::kParamCurve,
-        [] (double v) { return juce::String (static_cast<int> (std::llround (v * 100.0))) + "%"; }, 13,
-        "EN: Swell start shape: 0% rises early (full bar), 100% rushes late.\nID: Bentuk mulai efek: 0% naik lebih awal (penuh 1 bar), 100% naik di akhir.");
 
     outKnob = std::make_unique<PreVerbKnobControl> (
         lookAndFeel, "OUT", apvts, PreVerbAudioProcessor::kParamOutputDb,
-        [] (double v) { return juce::String (v, 1) + " dB"; }, 14,
+        [] (double v) { return juce::String (v, 1) + " dB"; }, 10,
         "EN: Output volume trim to prevent over 0 dB (-24.0 to 0.0 dB).\nID: Pengatur volume output agar tidak over 0 dB (-24.0 sampai 0.0 dB).");
 
-    addAndMakeVisible (*sliceKnob);
-    addAndMakeVisible (*threshKnob);
     addAndMakeVisible (*lengthKnob);
     addAndMakeVisible (*sizeKnob);
+    addAndMakeVisible (*curveKnob);
     addAndMakeVisible (*hpfKnob);
     addAndMakeVisible (*lpfKnob);
-    addAndMakeVisible (*curveKnob);
     addAndMakeVisible (*outKnob);
 
     updateControlStates();
@@ -1286,7 +1250,53 @@ bool PreVerbAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
             return true;
         }
     }
+    if (key == juce::KeyPress::spaceKey)
+    {
+        triggerPlayToggle();
+        return true;
+    }
     return false;
+}
+
+void PreVerbAudioProcessorEditor::triggerPlayToggle()
+{
+    if (processor.isPreviewPlaying())
+    {
+        processor.stopPreview();
+        updateControlStates();
+        return;
+    }
+
+    const bool hasRaw = processor.hasCachedDrySlice();
+    const bool hasSwell = processor.hasRenderedSwell();
+    const auto vMode = waveformView.getViewMode();
+
+    PreviewMode mode = PreviewMode::None;
+    if (vMode == WaveformViewMode::Raw)
+    {
+        if (hasRaw)
+            mode = PreviewMode::Raw;
+    }
+    else if (vMode == WaveformViewMode::Swell)
+    {
+        if (hasSwell)
+            mode = PreviewMode::Swell;
+    }
+    else
+    {
+        if (hasSwell)
+            mode = processor.isTimelineMode() ? PreviewMode::Mix : PreviewMode::Swell;
+        else if (hasRaw)
+            mode = PreviewMode::Raw;
+    }
+
+    if (mode == PreviewMode::None)
+        return;
+
+    float s = 0.0f, e = 1.0f;
+    computePreviewRange (s, e);
+    processor.triggerPreview (mode, s, e);
+    updateControlStates();
 }
 
 void PreVerbAudioProcessorEditor::computePreviewRange (float& outStartNorm, float& outEndNorm) const
@@ -1369,36 +1379,29 @@ void PreVerbAudioProcessorEditor::resized()
     waveformView.setBounds (waveformBounds);
     minimapView.setBounds (minimapBounds);
 
-    // Control Strip: left action group 260px + 12px gap + right knob group 516px = 788px
+    // Control Strip: left action group 220px + 16px gap + right knob group 552px = 788px
     auto strip = controlStripBounds;
-    auto actionArea = strip.removeFromLeft (260);
-    strip.removeFromLeft (12);
+    auto actionArea = strip.removeFromLeft (220);
+    strip.removeFromLeft (16);
     auto knobArea = strip;
 
     auto topRow = actionArea.removeFromTop (44);
-    recButton.setBounds (topRow.removeFromLeft (84));
+    recButton.setBounds (topRow.removeFromLeft (107));
     topRow.removeFromLeft (6);
-    armButton.setBounds (topRow.removeFromLeft (100));
-    topRow.removeFromLeft (6);
-    nowButton.setBounds (topRow.removeFromLeft (64));
+    loadButton.setBounds (topRow.removeFromLeft (107));
 
     actionArea.removeFromTop (8);
     auto bottomRow = actionArea.removeFromTop (44);
-    playButton.setBounds (bottomRow.removeFromLeft (84));
+    playButton.setBounds (bottomRow.removeFromLeft (107));
     bottomRow.removeFromLeft (6);
-    rawPlayButton.setBounds (bottomRow.removeFromLeft (74));
-    bottomRow.removeFromLeft (6);
-    dragWavButton.setBounds (bottomRow.removeFromLeft (90));
+    dragWavButton.setBounds (bottomRow.removeFromLeft (107));
 
-    knobArea.removeFromLeft (2); // Center 8 * 64 = 512px inside 516px
-    constexpr int knobSlotWidth = 64;
-    if (sliceKnob != nullptr)  sliceKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
-    if (threshKnob != nullptr) threshKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
+    constexpr int knobSlotWidth = 92; // 6 * 92 = 552px
     if (lengthKnob != nullptr) lengthKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (sizeKnob != nullptr)   sizeKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
+    if (curveKnob != nullptr)  curveKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (hpfKnob != nullptr)    hpfKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (lpfKnob != nullptr)    lpfKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
-    if (curveKnob != nullptr)  curveKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
     if (outKnob != nullptr)    outKnob->setBounds (knobArea.removeFromLeft (knobSlotWidth));
 }
 
@@ -1456,7 +1459,6 @@ void PreVerbAudioProcessorEditor::updateControlStates()
     const auto st = processor.getPluginState();
     const bool isProcessing = (st == PluginState::Processing);
     const bool isRecording = (st == PluginState::Recording);
-    const bool isArmed = (st == PluginState::Armed);
     const bool isReady = (st == PluginState::Ready) && processor.hasRenderedSwell();
     const bool hasRaw = processor.hasCachedDrySlice();
     const auto mode = processor.getActivePreviewMode();
@@ -1491,25 +1493,17 @@ void PreVerbAudioProcessorEditor::updateControlStates()
     recButton.setButtonText (isRecording ? "STOP REC" : "REC");
     recButton.setMouseCursor (recButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
-    armButton.setEnabled (! isProcessing && ! isRecording);
-    armButton.setToggleState (isArmed, juce::dontSendNotification);
-    armButton.setButtonText (isArmed ? "ARMED" : "ARM");
-    armButton.setMouseCursor (armButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    loadButton.setEnabled (! isProcessing && ! isRecording);
+    loadButton.setMouseCursor (loadButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
-    nowButton.setEnabled (! isProcessing && ! isRecording);
-    nowButton.setMouseCursor (nowButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-
-    const bool playingMain = (mode == PreviewMode::Swell || mode == PreviewMode::Mix);
-    playButton.setEnabled (isReady);
-    playButton.setToggleState (playingMain, juce::dontSendNotification);
-    playButton.setButtonText (playingMain ? "STOP" : "PLAY");
-    playButton.setMouseCursor (isReady ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-
-    const bool playingRaw = (mode == PreviewMode::Raw);
-    rawPlayButton.setEnabled (hasRaw && ! isRecording);
-    rawPlayButton.setToggleState (playingRaw, juce::dontSendNotification);
-    rawPlayButton.setButtonText (playingRaw ? "STOP" : "RAW");
-    rawPlayButton.setMouseCursor (rawPlayButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    const bool playingAny = (mode != PreviewMode::None);
+    const bool canPlay = (vMode == WaveformViewMode::Swell)
+                             ? isReady
+                             : (hasRaw && ! isRecording && ! isProcessing);
+    playButton.setEnabled (canPlay || playingAny);
+    playButton.setToggleState (playingAny, juce::dontSendNotification);
+    playButton.setButtonText (playingAny ? "STOP" : "PLAY");
+    playButton.setMouseCursor (playButton.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 
     dragWavButton.setEnabled (isReady);
     if (isReady)

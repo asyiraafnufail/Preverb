@@ -173,15 +173,17 @@ private:
     void drawToolbarReadouts (juce::Graphics& g);
     void updateControlStates();
     void computePreviewRange (float& outStartNorm, float& outEndNorm) const;
+    void triggerPlayToggle();
 
     PreVerbAudioProcessor& processor;
     PreVerbLookAndFeel lookAndFeel;
     juce::TooltipWindow tooltipWindow { this, 350 };
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     // Waveform toolbar controls
     juce::TextButton viewMixButton { "MIX" };
     juce::TextButton viewSwellButton { "SWELL" };
-    juce::TextButton viewRawButton { "RAW" };
+    juce::TextButton viewRawButton { "DRY" };
     juce::TextButton undoButton { "UNDO" };
     juce::TextButton redoButton { "REDO" };
     juce::TextButton clearButton { "CLEAR" };
@@ -195,20 +197,16 @@ private:
 
     // Control strip action buttons
     juce::TextButton recButton { "REC" };
-    juce::TextButton armButton { "ARM" };
-    juce::TextButton nowButton { "NOW" };
+    juce::TextButton loadButton { "LOAD" };
     juce::TextButton playButton { "PLAY" };
-    juce::TextButton rawPlayButton { "RAW" };
     DragWavButton dragWavButton;
 
-    // 8 rotary knobs
-    std::unique_ptr<PreVerbKnobControl> sliceKnob;
-    std::unique_ptr<PreVerbKnobControl> threshKnob;
+    // 6 swell-shaping rotary knobs
     std::unique_ptr<PreVerbKnobControl> lengthKnob;
     std::unique_ptr<PreVerbKnobControl> sizeKnob;
+    std::unique_ptr<PreVerbKnobControl> curveKnob;
     std::unique_ptr<PreVerbKnobControl> hpfKnob;
     std::unique_ptr<PreVerbKnobControl> lpfKnob;
-    std::unique_ptr<PreVerbKnobControl> curveKnob;
     std::unique_ptr<PreVerbKnobControl> outKnob;
 
     juce::Rectangle<int> topBarBounds;
